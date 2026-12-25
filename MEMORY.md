@@ -42,7 +42,7 @@ No bare "exactly-once" (O-1) · no inline webhook work (O-5) · no blocking `awa
 
 ## Model routing (D14)
 
-Budget is disabled as a constraint — always Opus 4.8 (`claude-opus-4-8[1m]`) max effort; never downshift. Any sub-agent bee spawns passes an explicit `model`. `scripts/budget-manager.sh status` is confirm-only.
+See `CLAUDE.md`, section Model routing. Never write a model ID here.
 
 ---
 

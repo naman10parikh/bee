@@ -98,7 +98,8 @@ async function handleToolCall(id, params) {
   }
   const argv = tool.argv(args);
   const res = await runBee(argv);
-  if (!res.ok) {
+  // Exit 2 with parsed JSON means "findings" (bee audit, bee check), not a failed call.
+  if (!res.ok && !(res.code === 2 && res.data !== undefined)) {
     // Surface the CLI's exit code + stderr as a tool error (isError content block).
     return {
       jsonrpc: "2.0",

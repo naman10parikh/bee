@@ -10,8 +10,14 @@ The default consumption pattern for a dev-tool employee. A coding agent (or `.mc
 spawns the server as a subprocess and speaks line-delimited JSON-RPC 2.0 over stdin/stdout.
 
 ```jsonc
-// .mcp.json (already wired — see C2)
+// .mcp.json (already wired): runs the published server from GitHub
 "bee": {
+  "command": "npx",
+  "args": ["-y", "-p", "github:naman10parikh/bee", "bee-mcp"]
+}
+
+// .mcp.dev.json: runs the server from this checkout, for work on bee itself
+"bee-local": {
   "command": "node",
   "args": ["./src/backend/mcp/server.js"],
   "env": { "REDIS_URL": "${REDIS_URL}" }   // env-ref only; no literal keys

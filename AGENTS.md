@@ -27,10 +27,10 @@ Every command is non-interactive and takes `--json` on data commands. `bee --hel
 | Command | What it does |
 | --- | --- |
 | `bee enqueue --queue <q> --data <json> [--id <key>] [--json]` | Enqueue a job (BullMQ-on-Redis); re-enqueuing the same `--id` is duplicate-safe (`deduped:true`). |
-| `bee worker --queue <q> [--concurrency <n>] [--json]` | Run an idempotent worker with retry + backoff(jitter) + `maxStalledCount` + a redrive-able DLQ; each effect runs once (DB unique constraint). |
+| `bee worker --queue <q> [--concurrency <n>] [--json]` | Run an idempotent worker with retry + backoff(jitter) + `maxStalledCount` + a dead-letter queue (no redrive command yet); each effect runs once (DB unique constraint). |
 | `bee scaffold [--provider bullmq\|inngest\|qstash\|temporal] [--out <dir>]` | Stand up a law-compliant jobs layer from a reference baseline (deps pinned exact; idempotency + retry-jitter + DLQ baked in). |
 | `bee wire-webhook --provider <stripe\|shopify\|svix> [--out <dir>]` | Generate the right inbound webhook→queue path: verify sig on raw bytes → dedup on provider event ID → **return 202** → idempotent async worker. |
-| `bee audit <dir> [--json]` | Run the 30+ pitfall audit (`brain/KNOWN-PITFALLS.md`) over a jobs layer; emits findings keyed by P-ID. |
+| `bee audit <dir> [--json]` | Run 11 static checks (P-B1, P-B3, P-B4, P-I1, P-X1, P-X2, P-X5, P-X6, P-X7, P-X8, O-1) over a jobs layer; emits findings keyed by ID. Exits 2 on a high-severity finding. Zero findings is not proof of safety: check the other pitfalls in `brain/KNOWN-PITFALLS.md` by hand. |
 | `bee pick-tool [--profile <serverless\|cloudflare\|aws\|http-only\|scale\|complex\|postgres>] [--json]` | The decision oracle: recommends a tool **with the named falls-short** + the reversibility cost (Temporal = one-way door). |
 | `bee check [--json]` | Version-drift oracle: `npm view` vs `brain/TOOL-MATRIX.md` pins; flags the BullMQ stall-loop floor (`<5.78.1`). |
 | `bee token-bucket --key <k> --limit <rpm> [--workers <n>]` | The frontier primitive: a shared Redis token-bucket all workers consult before a rate-limited call. **Frontier — documented as unsolved-in-vendors, never "solved."** |
@@ -54,13 +54,37 @@ seven run without it (`check_versions` calls `npm view` unless it is offline).
 - **In a clone:** `pnpm install`, then `node bin/bee.js <command>`. The code is plain ESM JavaScript, so
   `pnpm build` is a type check with no build output. `pnpm test` (the same as `pnpm eval`) runs the 14 golden
   tasks; `pnpm acceptance` runs the enqueue and worker merge gate against Redis.
+- **Where the code is:** `docs/README.md` maps the source files and says how to add a command, an audit detector or
+  an eval. For a bug fix, first add or extend a golden task in `eval/` that fails, then make it pass. A new task must
+  be listed in `TASKS` in `eval/runner.mjs`, or it never runs.
+- **Before you say a change is done:** run `pnpm build && pnpm test`. If it touches the queue, worker, backoff or
+  dedupe code, also run `pnpm acceptance` (needs Redis). If it touches `web/`, also run
+  `pnpm exec playwright test` (first time: `pnpm exec playwright install chromium`). Use a local, throwaway
+  Redis for both: they write test queues to `REDIS_URL`, and the Playwright setup deletes its `bull:route-accept*` keys.
+- **No test covers the MCP server.** If you change `src/backend/mcp/`, call a tool from the repository root. The
+  reply must hold `structuredContent.findings` and no `isError`:
+  `printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"audit_jobs","arguments":{"dir":"eval/fixtures/broken-jobs"}}}' | node src/backend/mcp/server.js`
 - **MCP config:** the root `.mcp.json` starts bee's own server from GitHub, plus context7. `.mcp.dev.json`
-  holds the local server and the github, memory and obsidian servers, which need a token or a relative
+  holds the local server and the github and obsidian servers, which need a token or a relative
   path: load them with `claude --mcp-config .mcp.dev.json`.
 - **Documented, not built:** the hosted Streamable-HTTP transport for the MCP server
-  (`src/backend/mcp/STREAMABLE-HTTP.md`) and the LLM half of the improvement loop, which stays off until
-  `CLAUDE_CODE_OAUTH_TOKEN` is set. Inngest, QStash and Temporal are scaffold templates; only BullMQ on
+  (`src/backend/mcp/STREAMABLE-HTTP.md`) and the LLM half of the improvement loop, which has no code yet,
+  even with `CLAUDE_CODE_OAUTH_TOKEN` set. Inngest, QStash and Temporal are scaffold templates; only BullMQ on
   Redis is wired end to end.
+
+## Gotchas (true of the code today)
+
+- **`bee worker` runs none of your job code.** Its effect is one row in the SQLite ledger, which proves the pattern.
+- **Idempotency keys are global to a ledger file, not to a queue.** The default file is `.bee/dedup.sqlite` in the
+  current directory. The same `--id` on two queues applies the first job and counts the second as `deduped`. Put
+  the queue name in the key (`charges-order-42`) or pass a separate `--db` for each queue.
+- **Do not use a plain integer or a `:` in `--id`.** BullMQ rejects them as job IDs.
+- **`enqueue` and `worker` read only the host, port and password from `REDIS_URL`.** A `rediss://` URL connects
+  without TLS, and a username or database number is dropped with no warning.
+- **`bee worker --drain` stops after 15 seconds and still exits 0**, even if jobs are left. Raise it with
+  `--timeout <ms>`. `effects` counts every row in the ledger, not only this run.
+- **Exit codes:** 1 is an error. 2 from `audit` or `check` means it worked and found a serious problem.
+- **No command moves a job back out of the dead-letter queue yet.**
 
 ## The boundary (hard — what bee does NOT own)
 
@@ -97,7 +121,7 @@ lane.** It does NOT own:
 ## The brain (bee's expertise — query it, don't guess)
 
 The six Wave-R artifacts under `brain/` ARE bee's expertise. Query with `bee brain "<q>"`; explain an ID with
-`bee explain <id>`. Index: `brain/MOC - bee.md`.
+`bee explain <id>`.
 
 - `brain/EXPERTISE-MAP.md` — the 12 JTBD, THE ONE INVARIANT in full, the decision tree, the "where it's WRONG" matrix.
 - `brain/OPINIONS.md` — the house stances O-1…O-28 (the anti-slop layer; disagreeing requires new evidence).
@@ -111,7 +135,17 @@ The six Wave-R artifacts under `brain/` ARE bee's expertise. Query with `bee bra
 **N/A** — bee is a backend/jobs employee, not a web-operator. The "if it touches the web, wire a browser tool"
 clause does not bind bee.
 
+## Where the harness is
+
+- **Rules:** `.claude/rules/core.md` loads in every chat. The other files in `.claude/rules/` load only when you
+  work on a file that matches their `paths`.
+- **Skills and sub-agents for working on this repository:** `.claude/skills/` and `.claude/agents/`. The five skills
+  in `skills/` are bee's product. The plugin ships them with two of the sub-agents: `idempotency-auditor` and
+  `durable-exec-reviewer`.
+- **Hooks:** `.claude/settings.json` wires them, and `CLAUDE.md` says what each one blocks.
+- Smaller models: remove the claudeMdExcludes line in .claude/settings.json to load .claude/rules/steps/.
+
 ---
 
 *Operating rules: `CLAUDE.md` + `.claude/rules/`. Identity: `identity/SOUL.md` + `identity/BRAND.md`.
-Bootstrap memory: `MEMORY.md`. Corrections become rules in `memory/LEARNINGS.md`.*
+Bootstrap memory: `MEMORY.md`.*

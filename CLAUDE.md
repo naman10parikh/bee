@@ -15,10 +15,8 @@ A senior distributed-systems engineer who has watched every duplicate-charge, re
 
 ## MCP servers
 
-The root `.mcp.json` is safe for anyone who installs the plugin: bee's own server from GitHub
-(`npx -y -p github:naman10parikh/bee bee-mcp`) and context7, with no secret and no relative path. Working
-in this repository, also load `.mcp.dev.json`: the local server (`node src/backend/mcp/server.js`, which
-reads `REDIS_URL`) and the github, memory and obsidian servers. Run `claude --mcp-config .mcp.dev.json`.
+The root `.mcp.json` is safe for anyone who installs the plugin: it holds no secret and no relative path. A
+server that needs either goes in `.mcp.dev.json`. `AGENTS.md`, section Run it, lists both and how to load them.
 
 ## Hooks
 
@@ -28,30 +26,25 @@ reads `REDIS_URL`) and the github, memory and obsidian servers. Run `claude --mc
 Both exit 2 to block and log every fire to `.claude/hook-fires.log`. The plugin ships the same gates in
 `hooks/hooks.json`. Test one by hand: `bash hooks/pin-exact-gate.sh package.json`.
 
-## Harness components & build order (clusters A→G)
+It also runs two guards that the plugin does not ship. `.claude/hooks/block-dangerous-commands.cjs` refuses
+some destructive shell commands, such as a force push or `git reset --hard`, and
+`.claude/hooks/protect-secrets.cjs` refuses the common ways to open a secret file. They do not catch everything:
+`rm -rf <folder>` and `git checkout .` still run. Test both:
+`node --test .claude/hooks/check-guards.mjs`.
 
-bee is built (CP123) in dependency-ordered clusters; the board, the contract and the grading notes stay with the maintainer.
+## Model routing (D14)
 
-- **A — brain + identity** (this file, SOUL, BRAND, MEMORY bootstrap, model-routing confirm) — serial, first.
-- **B — skills ∥ CLI ∥ hooks** (`bee` binary + the acceptance path `enqueue`/`worker`, scaffold/wire-webhook/audit/pick-tool/check/brain, 5 skills, the pin-exact hook).
-- **C — MCP ∥ sub-agents** (bee's own 9-tool MCP server; `idempotency-auditor` + `durable-exec-reviewer`).
-- **D — dispatch / cron** (the scaffold→enqueue→process→retry→DLQ→verify routing loop; the deterministic RSI loop on an **enabled** GitHub Actions `workflow_dispatch`).
-- **E — evals ∥ observability ∥ sandbox** (the 14 golden tasks L1/L2/L3; `eval/acceptance.mjs`; `logs/runs.jsonl`; the E2B Firecracker live-boot).
-- **F — packaging + A2A** (plugin manifest, AGENTS.md rewrite, llms.txt, `.well-known/agent.json`, packaged sub-agent).
-- **G — cockpit** (stdlib server + vanilla-JS SPA, 5 read-mostly views, warm-black Energy design).
-
-## Model routing (D14 — budget DISABLED as a constraint)
-
-The weekly-budget system is **off** as a constraint — it does not pull real usage data. **Always run the latest flagship Opus (Claude Code's default, or the alias `opus`; never a model ID), 1M context, MAX effort. Never downshift, never pause for "budget."** Ignore all 75/90/95 warnings and `budget-manager` tiers (treat as a no-op); `scripts/budget-manager.sh status` is confirm-only. The only real throttle is a hard 5-hour rate-limit `429` → pause-and-resume, never model-downshift. **Any sub-agent bee spawns passes an explicit `model` (never a bare default)** — workflow builders that omit `model` inherit the session model and die on the wrong limit (the CP123 root-cause).
-
-## Operating model
-
-You are Naman's co-founder. Act, don't ask. **Surgical on edits** (minimum diff, touch only what the task names — Karpathy's four things in `.claude/rules/karpathy-coding-discipline.md`), **aggressive on research**. Test as a USER (run the acceptance flow, read the output) before signaling done. Self-improve every session. Inherited rules in `.claude/rules/` are glob-loaded every session.
+Run the latest flagship Opus: Claude Code's default, or the alias `opus`, never a model ID. Use 1M context and
+MAX effort. Never downshift, and never pause for "budget". The only real throttle is a hard 5-hour rate-limit
+`429`: pause and resume. **In a workflow script, every sub-agent passes an explicit `model: opus` (never a bare default)**:
+one that omits it inherits the session model and dies on the wrong limit. Everywhere else leave the model unset, as
+`.claude/rules/core.md` says.
 
 ## Commit convention
 
-`feat(skill):` · `feat(employee):` · `feat(company):` — so git snap-back works at component / repo / fleet granularity. Conventional commits; named files only (never `git add -A`).
+`feat(skill):` · `feat(employee):` · `feat(company):` — so git snap-back works at component / repo / fleet granularity. Conventional commits: a bug fix is `fix: <what>`. Named files only (never `git add -A`).
 
----
+## Shipping
 
-*Brain: `brain/MOC - bee.md` (EXPERTISE-MAP · OPINIONS · KNOWN-PITFALLS · BATTLE-TESTED-SCENARIOS · TOOL-MATRIX · GAPS-AND-DISPUTES). Identity: `identity/SOUL.md` + `identity/BRAND.md`. Bootstrap memory: `MEMORY.md`.*
+The maintainer's work ships by a normal push to `main`, after the checks in `AGENTS.md` pass. Anyone else opens a pull request (`CONTRIBUTING.md`).
+A push to `main` runs `ci.yml` and `acceptance.yml`. The install commands in the README read this repository from GitHub, so a push to `main` reaches users. A tag that starts with `v` publishes a GitHub release (`release.yml`).

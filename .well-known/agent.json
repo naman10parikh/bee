@@ -45,7 +45,7 @@
     },
     {
       "id": "audit_jobs",
-      "name": "Audit a jobs layer for the 30+ pitfalls",
+      "name": "Audit a jobs layer for known pitfalls (11 static checks)",
       "description": "Run the pitfall audit over a jobs/webhook layer: at-least-once-as-exactly-once (P-X1), dedup-TTL<retry-window (P-X5), bare-exponential-no-jitter (P-X6), inline webhook (P-X7), unbounded fan-out (P-X8), side-effect-outside-step (P-I1), floating ^5 (P-B1), maxStalledCount-exempts-schedulers (P-B3). Findings keyed by P-ID. Maps to `bee audit`.",
       "tags": ["jobs", "audit", "anti-pattern", "idempotency"],
       "examples": ["Audit this jobs layer for the charge-twice class.", "Check my BullMQ/Inngest code for the known pitfalls."]

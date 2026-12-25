@@ -7,12 +7,12 @@
     "bee": "./bin/bee.js",
     "bee-mcp": "./src/backend/mcp/server.js"
   },
-  "main": "./src/backend/index.js",
   "files": [
     "bin/",
     "src/",
     "brain/",
     "skills/",
+    "eval/",
     "AGENTS.md",
     "llms.txt",
     "README.md"

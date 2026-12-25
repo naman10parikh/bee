@@ -9,14 +9,14 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Queue } from "bullmq";
 import { WorkerHandle } from "../src/backend/queue.js";
 import { openDedupStore } from "../src/db/dedup.js";
 import { DETECTORS } from "../src/backend/audit/detectors.js";
-import { BEE_CLI } from "./_lib.mjs";
+import { BEE_CLI, REPO_ROOT } from "./_lib.mjs";
 
 // A second process that holds the write lock on the ledger for 400 ms.
 const HOLD_LOCK = `
@@ -81,6 +81,34 @@ const task = {
       if (drained) return { pass: false, detail: "drain reported a paused queue with 2 jobs as drained" };
     } finally {
       Queue.prototype.getJobCounts = realCounts;
+    }
+
+    // The live-boot variant of this gate reads its key from .env: quotes and a comment are not
+    // part of the key, and a placeholder means no key (skip, exit 0). No network: a copy of the
+    // script runs in a temporary folder with a fake e2b package that reports the key it was given.
+    const bootRoot = mkdtempSync(join(tmpdir(), "bee-eval-boot-"));
+    try {
+      const bootDir = join(bootRoot, "src", "backend", "sandbox");
+      const fakeE2b = join(bootRoot, "node_modules", "e2b");
+      mkdirSync(bootDir, { recursive: true });
+      mkdirSync(fakeE2b, { recursive: true });
+      copyFileSync(join(REPO_ROOT, "src", "backend", "sandbox", "boot.mjs"), join(bootDir, "boot.mjs"));
+      writeFileSync(join(fakeE2b, "package.json"), '{"name":"e2b","version":"0.0.0","type":"module","main":"index.js"}');
+      writeFileSync(join(fakeE2b, "index.js"), 'export const Sandbox = { create: async () => { throw new Error("KEY[" + process.env.E2B_API_KEY + "]"); } };\n');
+      const boot = (/** @type {string} */ value) => {
+        writeFileSync(join(bootRoot, ".env"), `E2B_API_KEY=${value}\n`);
+        return spawnSync(process.execPath, [join(bootDir, "boot.mjs")], { encoding: "utf8", timeout: 15_000, env: { ...process.env, E2B_API_KEY: "" } });
+      };
+      const fakeKey = "e2b_0123456789abcdef0123456789abcdef";
+      for (const value of [fakeKey, `"${fakeKey}"`, `'${fakeKey}'`, `${fakeKey} # my key`]) {
+        if (!boot(value).stderr.includes(`KEY[${fakeKey}]`)) return { pass: false, detail: `sandbox boot did not pass the bare key on for E2B_API_KEY=${value}` };
+      }
+      for (const value of ["e2b_***", "e2b_xxxxxxxxxxxxxxxx", '"your-e2b-api-key"', "# get one from e2b.dev"]) {
+        const r = boot(value);
+        if (r.status !== 0 || !r.stdout.includes('"skipped":true')) return { pass: false, detail: `sandbox boot took the placeholder ${value} as a key (exit ${r.status})` };
+      }
+    } finally {
+      rmSync(bootRoot, { recursive: true, force: true });
     }
 
     const db = openDedupStore(":memory:");

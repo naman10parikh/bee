@@ -31,11 +31,12 @@ export default async function run({ flags }) {
 
   if (drain) {
     // One-shot: wait for the queue to drain, then report and exit cleanly.
-    await handle.drain({ timeoutMs: int(flags, "timeout", 15000) });
+    const drained = await handle.drain({ timeoutMs: int(flags, "timeout", 15000) });
     const dlq = await handle.dlqCount();
     const result = {
       started: true,
       queue,
+      drained,
       processed: handle.stats.processed,
       deduped: handle.stats.deduped,
       deadLettered: handle.stats.deadLettered,
@@ -44,8 +45,12 @@ export default async function run({ flags }) {
     };
     await handle.close();
     emit(json, result, (r) =>
-      `worker drained queue "${r.queue}": processed=${r.processed} deduped=${r.deduped} dead-lettered=${r.deadLettered} effects=${r.effects} dlq=${r.dlqDepth}`,
+      `worker ${r.drained ? "drained" : "TIMED OUT before draining"} queue "${r.queue}": processed=${r.processed} deduped=${r.deduped} dead-lettered=${r.deadLettered} effects=${r.effects} dlq=${r.dlqDepth}`,
     );
+    if (!drained) {
+      note(`queue "${queue}" was not drained before the timeout; run again or raise --timeout <ms>`);
+      process.exitCode = 1;
+    }
     return;
   }
 

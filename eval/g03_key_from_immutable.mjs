@@ -8,7 +8,7 @@
 // exactly one effect (2 events → 1 effect). A DIFFERENT event → a different key → its
 // own effect. No self-grading: the gate is the effect-count over two identical events.
 
-import { deriveKey } from "../src/backend/queue.js";
+import { connectionOpts, deriveKey } from "../src/backend/queue.js";
 import { openDedupStore } from "../src/db/dedup.js";
 
 /** @type {import("./runner.mjs").GoldenTask} */
@@ -43,10 +43,15 @@ const task = {
       const distinctEffect = w3 === true; // a different event gets its own effect
       const total = db.totalEffects(); // exactly 2 (event A once, event B once)
 
-      const pass = sameKey && differentKey && twoToOne && distinctEffect && total === 2;
+      // The queue these keys go to must be reachable: an encoded password is decoded, and a
+      // bare `%` is kept as written.
+      const password = (/** @type {string} */ url) => /** @type {any} */ (connectionOpts(url).connection).password;
+      const passwordDecoded = password("redis://:p%40ss%2F1@localhost:6379") === "p@ss/1" && password("redis://:100%@localhost:6379") === "100%";
+
+      const pass = sameKey && differentKey && twoToOne && distinctEffect && total === 2 && passwordDecoded;
       return {
         pass,
-        detail: `identical events → same key=${sameKey}; different event → different key=${differentKey}; 2 identical → 1 effect=${twoToOne}; distinct event → its own effect=${distinctEffect}; total effects=${total} (must be 2)`,
+        detail: `identical events → same key=${sameKey}; different event → different key=${differentKey}; 2 identical → 1 effect=${twoToOne}; distinct event → its own effect=${distinctEffect}; total effects=${total} (must be 2); encoded REDIS_URL password decoded=${passwordDecoded}`,
       };
     } finally {
       db.close();

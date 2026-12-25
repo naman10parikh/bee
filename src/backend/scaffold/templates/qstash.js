@@ -32,7 +32,7 @@ export function qstashFiles() {
 //  - use context.sleep for waits, NEVER a real blocking await inside a step
 //    (P-Q4/P-X2 — the step is cancelled ~91s in, "can not append to a cancelled workflow")
 //  - QStash retries with backoff + has a DLQ; make the handler idempotent (O-2).
-export const { POST } = serve(async (context) => {
+export const POST = serve(async (context) => {
   const order = context.requestPayload;
 
   const charge = await context.run("charge", async () => {

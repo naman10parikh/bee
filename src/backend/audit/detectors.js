@@ -131,7 +131,7 @@ export const DETECTORS = [
         // ttlSeconds: 3600 | EX 3600 | setex(`key`, 21600, …) | expire(key, 21600)
         // The TTL number can be the 2nd/3rd arg, so allow a wider gap to the digits
         // but require a sub-day value (< 86400) — that's the P-X5 smell on a webhook.
-        const m = /(?:ttl\w*|expire\w*|setex|\bEX\b)[^0-9\n]{0,40}?(\d{2,6})(?!\d)/i.exec(l);
+        const m = /(?:ttl\w*|expire\w*|setex|\bEX\b)[^0-9\n]{0,40}?(\d{2,6})(?!\d)/i.exec(l.replace(/(\d)_(?=\d)/g, "$1")); // 21_600 → 21600
         if (m) {
           const secs = Number(m[1]);
           if (secs >= 60 && secs < 86400) out.push({ line: i + 1, snippet: l.trim().slice(0, 160) });
@@ -206,7 +206,7 @@ export const DETECTORS = [
       const out = [];
       const lines = c.split("\n");
       for (let i = 0; i < lines.length; i += 1) {
-        const m = /lockDuration\s*:\s*(\d+)/.exec(lines[i]);
+        const m = /lockDuration\s*:\s*(\d+)/.exec(lines[i].replace(/(\d)_(?=\d)/g, "$1")); // 60_000 → 60000
         if (m && Number(m[1]) < 30000) out.push({ line: i + 1, snippet: lines[i].trim().slice(0, 160) });
       }
       return out;

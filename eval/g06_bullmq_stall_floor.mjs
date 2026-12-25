@@ -8,6 +8,10 @@
 // `bee audit` flags the broken fixture's `^5.76.8` as P-B3 (the pre-floor stall bug).
 // No self-grading: the gate is the version-floor checks + the audit finding.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { UnrecoverableError } from "bullmq";
+import { startWorker } from "../src/backend/queue.js";
 import { runBee, scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 const FLOOR = "5.78.1"; // the S-1 stall-loop fix floor
@@ -29,7 +33,7 @@ const task = {
 
     // 2) bee's OWN scaffolded BullMQ layer pins ≥5.78.1 (exact, not floating).
     const { outDir, audit, cleanup } = await scaffoldAndAudit("bullmq");
-    void outDir;
+    const scaffoldDeadLettersStall = /UnrecoverableError/.test(readFileSync(join(outDir, "worker.js"), "utf8"));
     // The scaffolded package.json must NOT trip P-B3 (it pins exactly 5.78.1) or P-B1.
     const genPB3 = (audit?.findings ?? []).filter((/** @type {any} */ f) => f.pitfall === "P-B3").length;
     const genPB1 = (audit?.findings ?? []).filter((/** @type {any} */ f) => f.pitfall === "P-B1").length;
@@ -40,10 +44,20 @@ const task = {
     const broken = await auditDir(BROKEN_FIXTURE);
     const brokenFlagged = (broken?.findings ?? []).some((/** @type {any} */ f) => f.pitfall === "P-B3");
 
-    const pass = flaggedBelow && scaffoldAtFloor && brokenFlagged;
+    // 4) a job that stalled past the cap fails on attempt 1 of 3, and must still dead-letter.
+    //    No Redis: port 1 refuses, and we hand the worker the event BullMQ would emit.
+    const handle = startWorker({ queue: "g6-stall", redisUrl: "redis://127.0.0.1:1", dbPath: ":memory:" });
+    handle.worker.on("error", () => {});
+    handle.dlqQueue.on("error", () => {});
+    const stalledJob = /** @type {any} */ ({ id: "stalled-1", attemptsMade: 1, data: {}, opts: { attempts: 3, jobId: "stalled-1" } });
+    handle.worker.emit("failed", stalledJob, new UnrecoverableError("job stalled more than allowable limit"), "active");
+    const stallDeadLettered = handle.stats.deadLettered === 1;
+    await handle.close();
+
+    const pass = flaggedBelow && scaffoldAtFloor && brokenFlagged && stallDeadLettered && scaffoldDeadLettersStall;
     return {
       pass,
-      detail: `bee check 5.76.8 → below S-1 floor=${flaggedBelow}; scaffold pins ≥${FLOOR} (P-B3=${genPB3},P-B1=${genPB1})=${scaffoldAtFloor}; broken ^5.76.8 flagged P-B3=${brokenFlagged}`,
+      detail: `bee check 5.76.8 → below S-1 floor=${flaggedBelow}; scaffold pins ≥${FLOOR} (P-B3=${genPB3},P-B1=${genPB1})=${scaffoldAtFloor}; broken ^5.76.8 flagged P-B3=${brokenFlagged}; job stalled past the cap dead-letters: worker=${stallDeadLettered}, scaffold=${scaffoldDeadLettersStall}`,
     };
   },
 };

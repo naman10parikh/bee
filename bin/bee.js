@@ -90,6 +90,9 @@ async function main() {
   const writeRow = () => {
     if (logged) return;
     logged = true;
+    // fail() exits without throwing, so read the exit code too. Exit 2 = findings
+    // (bee audit, bee check), a completed run, not a failed one.
+    if (process.exitCode && process.exitCode !== 2) outcome = "error";
     run.end({ outcome });
   };
   process.on("exit", writeRow);

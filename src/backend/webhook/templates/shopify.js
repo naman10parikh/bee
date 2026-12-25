@@ -22,10 +22,16 @@ export async function shopifyWebhook(req, res) {
   const eventId = req.headers["x-shopify-webhook-id"];   // the stable event ID (O-6)
   const rawBody = req.body;                               // Buffer of RAW bytes
 
+  // No secret set: reject everything. Anyone can sign with an empty key.
+  if (!secret) return res.status(500).send("webhook secret not set");
+
   // Verify the signature on the RAW bytes, timing-safe. Parsing JSON first would
   // break verification AND is a security hole (O-5).
   const digest = crypto.createHmac("sha256", secret).update(rawBody).digest("base64");
-  const ok = hmacHeader && crypto.timingSafeEqual(Buffer.from(digest), Buffer.from(String(hmacHeader)));
+  const expected = Buffer.from(digest);
+  const given = Buffer.from(String(hmacHeader || ""));
+  // timingSafeEqual throws when the lengths differ, so compare the lengths first.
+  const ok = given.length === expected.length && crypto.timingSafeEqual(expected, given);
   if (!ok) return res.status(401).send("invalid hmac");
 
   // Dedup on the provider event ID; TTL ≥ Shopify's retry window (≥4h; 24h safe — O-8/P-X5).

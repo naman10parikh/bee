@@ -64,7 +64,7 @@ jobs:
   # queue/DLQ caches so the Queue view shows the real dead-lettered poison job. Screenshots are
   # uploaded as a CI artifact for the chairman.
   cockpit-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright does not support ubuntu-26.04 yet
     services:
       redis:
         image: redis:7

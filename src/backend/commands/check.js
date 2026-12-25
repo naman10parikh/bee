@@ -2,7 +2,7 @@
 
 import { check } from "../check/index.js";
 import { str, bool } from "../cli/args.js";
-import { emit } from "../cli/output.js";
+import { emit, fail } from "../cli/output.js";
 
 /**
  * @param {{ positionals: string[], flags: Record<string, string|boolean> }} ctx
@@ -11,6 +11,11 @@ export default async function run({ flags }) {
   const belowFloor = str(flags, "below-floor");
   const offline = bool(flags, "offline");
   const json = bool(flags, "json");
+
+  // An empty or non-version value (an unset variable) must not pass as "checked".
+  if (belowFloor !== undefined && !/^[\^~v]?\d/.test(belowFloor)) {
+    fail(`--below-floor needs a version such as 5.78.1 (got: "${belowFloor}")`);
+  }
 
   const result = await check({ belowFloor, offline });
 

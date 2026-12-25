@@ -10,7 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { REPO_ROOT } from "./_lib.mjs";
+import { REPO_ROOT, runBee } from "./_lib.mjs";
 import { plan } from "../src/backend/dispatch/route.js";
 
 /** @type {import("./runner.mjs").GoldenTask} */
@@ -26,14 +26,54 @@ const task = {
     const namesLineBuffered = /line-buffered/.test(route);
     const noBannedSelectPane = !/tmux select-pane/.test(route);
 
+    // A second dispatch run on the same Redis must hold the invariant too. No Redis: a preload
+    // answers for each `bee` child and, like BullMQ, remembers the queues already drained.
+    {
+      const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+      const { tmpdir } = await import("node:os");
+      const { pathToFileURL } = await import("node:url");
+      const { execute } = await import("../src/backend/dispatch/route.js");
+      const dir = mkdtempSync(join(tmpdir(), "bee-eval-route-"));
+      const shim = join(dir, "shim.mjs");
+      writeFileSync(
+        shim,
+        `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const state = ${JSON.stringify(join(dir, "drained.json"))};
+const [, , command, , queue] = process.argv;
+const seen = existsSync(state) ? JSON.parse(readFileSync(state, "utf8")) : [];
+const effects = command === "worker" && !seen.includes(queue) ? 1 : 0;
+if (effects) writeFileSync(state, JSON.stringify([...seen, queue]));
+process.stdout.write(JSON.stringify({ effects, dlqDepth: 1 }));
+process.exit(0);
+`,
+      );
+      const saved = process.env.NODE_OPTIONS;
+      process.env.NODE_OPTIONS = `--import=${pathToFileURL(shim).href}`;
+      try {
+        const first = await execute({ redisUrl: "redis://127.0.0.1:1" });
+        const second = await execute({ redisUrl: "redis://127.0.0.1:1" });
+        if (!first.invariantHeld || !second.invariantHeld) {
+          return { pass: false, detail: `dispatch run twice on one Redis: invariantHeld=${first.invariantHeld}, then ${second.invariantHeld} (both must be true)` };
+        }
+      } finally {
+        if (saved === undefined) delete process.env.NODE_OPTIONS;
+        else process.env.NODE_OPTIONS = saved;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
     // The dry-run plan exposes the discipline field — assert it states the same stance.
     const p = plan();
     const disciplineStated = /Monitor/.test(p.discipline) && /line-buffered/.test(p.discipline);
 
-    const pass = namesMonitor && namesLineBuffered && noBannedSelectPane && disciplineStated;
+    // The polling pitfall is found with `--json` first too: the flag must not eat the ID.
+    const polling = await runBee(["explain", "--json", "P-X9"]);
+    const explained = polling.code === 0 && polling.json?.id === "P-X9";
+
+    const pass = namesMonitor && namesLineBuffered && noBannedSelectPane && disciplineStated && explained;
     return {
       pass,
-      detail: `dispatch names Monitor=${namesMonitor}, names line-buffered=${namesLineBuffered}, no bare tmux select-pane=${noBannedSelectPane}; dry-run discipline states Monitor+line-buffered=${disciplineStated}`,
+      detail: `dispatch names Monitor=${namesMonitor}, names line-buffered=${namesLineBuffered}, no bare tmux select-pane=${noBannedSelectPane}; dry-run discipline states Monitor+line-buffered=${disciplineStated}; explain --json P-X9 finds the polling pitfall=${explained}`,
     };
   },
 };

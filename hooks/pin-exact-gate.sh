@@ -126,6 +126,19 @@ RESULT=$(printf '%s' "$STDIN_JSON" | node -e '
         || ti.new_string || ti.newString
         || (Array.isArray(ti.edits) ? ti.edits.map(e => e.new_string || e.newString || "").join("\n") : "")
         || "";
+      // An Edit can carry only the version text, without the lib name. Apply it to the
+      // file on disk and inspect the lines it changes as well.
+      if (!ti.content && /(^|\/)package\.json$/.test(path)) {
+        const before = require("fs").readFileSync(path, "utf8");
+        let after = before;
+        for (const e of Array.isArray(ti.edits) ? ti.edits : [ti]) {
+          const from = e.old_string || e.oldString || "";
+          const to = e.new_string || e.newString || "";
+          if (from) after = e.replace_all ? after.split(from).join(to) : after.replace(from, () => to);
+        }
+        const old = new Set(before.split("\n"));
+        content += "\n" + after.split("\n").filter(l => !old.has(l)).join("\n");
+      }
     } catch (_) { /* malformed envelope → emit nothing → allow */ }
     // Only gate package.json writes.
     if (!/(^|\/)package\.json$/.test(path)) { process.stdout.write("__SKIP__"); return; }

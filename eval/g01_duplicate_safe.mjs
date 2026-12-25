@@ -12,7 +12,10 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Queue } from "bullmq";
+import { WorkerHandle } from "../src/backend/queue.js";
 import { openDedupStore } from "../src/db/dedup.js";
+import { DETECTORS } from "../src/backend/audit/detectors.js";
 import { BEE_CLI } from "./_lib.mjs";
 
 // A second process that holds the write lock on the ledger for 400 ms.
@@ -47,6 +50,39 @@ const task = {
       rmSync(dir, { recursive: true, force: true });
     }
 
+    // bee audit must flag an on("message") consumer that has no idempotency (P-X1), and must
+    // not take json("message") for one.
+    const consumer = 'channel.on("message", async (m) => {\n  await chargeCard(m);\n});\n';
+    const px1 = DETECTORS.find((d) => d.pitfall === "P-X1");
+    const consumerHits = px1?.test(consumer, "consumer.js").length;
+    const jsonHits = px1?.test('res.json("message");\n', "route.js").length;
+    if (consumerHits !== 1 || jsonHits !== 0) return { pass: false, detail: `P-X1 findings: on("message") consumer=${consumerHits} (must be 1), json("message")=${jsonHits} (must be 0)` };
+
+    // A bare --queue or --db (an unset shell variable) must be refused, not read as "true".
+    for (const [name, argv] of [
+      ["queue", ["--queue", "--db", ":memory:"]],
+      ["db", ["--queue", "g1-bare", "--db"]],
+    ]) {
+      const cwd = mkdtempSync(join(tmpdir(), "bee-eval-bare-"));
+      const bare = spawnSync(process.execPath, [BEE_CLI, "worker", ...argv, "--drain", "--timeout", "500", "--redis", "redis://127.0.0.1:1"], { encoding: "utf8", timeout: 15_000, cwd });
+      rmSync(cwd, { recursive: true, force: true });
+      if (bare.status !== 1 || !bare.stderr.includes(`--${name} needs a value`)) {
+        return { pass: false, detail: `bee worker with a bare --${name} was not refused (exit ${bare.status})` };
+      }
+    }
+
+    // Jobs in a paused queue are still waiting, so a drain must not call the queue drained.
+    // No Redis: the counts are faked and port 1 refuses.
+    const realCounts = Queue.prototype.getJobCounts;
+    Queue.prototype.getJobCounts = async () => ({ waiting: 0, active: 0, delayed: 0, paused: 2 });
+    try {
+      const conn = { connection: { host: "127.0.0.1", port: 1, maxRetriesPerRequest: null, retryStrategy: () => null } };
+      const drained = await WorkerHandle.prototype.drain.call({ queueName: "g1-paused", conn }, { timeoutMs: 400, idleMs: 100 });
+      if (drained) return { pass: false, detail: "drain reported a paused queue with 2 jobs as drained" };
+    } finally {
+      Queue.prototype.getJobCounts = realCounts;
+    }
+
     const db = openDedupStore(":memory:");
     try {
       const key = "order-42";
@@ -62,10 +98,17 @@ const task = {
         { encoding: "utf8", timeout: 15_000 },
       );
       const drainFailsFast = down.status === 1 && /Redis did not answer/.test(down.stderr);
-      const pass = wonFirst === true && wonSecond === false && effects === 1 && total === 1 && drainFailsFast;
+      // A flag with no value (an unset shell variable) must be refused before Redis is tried.
+      const enqueueError = (/** @type {string[]} */ args) =>
+        spawnSync(process.execPath, [BEE_CLI, "enqueue", ...args, "--redis", "redis://127.0.0.1:1"], { encoding: "utf8", timeout: 15_000 }).stderr;
+      const missingRefused =
+        /requires --queue/.test(enqueueError(["--queue", "--data", "{}"])) &&
+        /--data needs a value/.test(enqueueError(["--queue", "g1-missing", "--data", "--id", "order-1"])) &&
+        /--id needs a value/.test(enqueueError(["--queue", "g1-missing", "--id", ""]));
+      const pass = wonFirst === true && wonSecond === false && effects === 1 && total === 1 && drainFailsFast && missingRefused;
       return {
         pass,
-        detail: `first claim won=${wonFirst}, duplicate claim won=${wonSecond} (must be false), effect rows for key=${effects} (must be 1), total effects=${total}; drain with Redis down exits 1 in time=${drainFailsFast}`,
+        detail: `first claim won=${wonFirst}, duplicate claim won=${wonSecond} (must be false), effect rows for key=${effects} (must be 1), total effects=${total}; drain with Redis down exits 1 in time=${drainFailsFast}; enqueue refuses a missing queue, data or id value=${missingRefused}`,
       };
     } finally {
       db.close();

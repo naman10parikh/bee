@@ -7,7 +7,10 @@
 // do NOT ship an unbounded Promise.all fan-out → audit finds ZERO P-X8. No
 // self-grading: the gate is broken=flagged, generated=clean.
 
-import { scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runBee, scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 /** @type {import("./runner.mjs").GoldenTask} */
 const task = {
@@ -28,10 +31,16 @@ const task = {
     const innPX8 = (inn.audit?.findings ?? []).filter((/** @type {any} */ f) => f.pitfall === "P-X8").length;
     inn.cleanup();
 
-    const pass = brokenFlagged && bullPX8 === 0 && innPX8 === 0;
+    // "Clean" must mean "scanned and clean": a directory with nothing to scan is an error.
+    const emptyDir = mkdtempSync(join(tmpdir(), "bee-eval-empty-"));
+    const empty = await runBee(["audit", emptyDir, "--json"]);
+    rmSync(emptyDir, { recursive: true, force: true });
+    const emptyRefused = empty.code === 1;
+
+    const pass = brokenFlagged && bullPX8 === 0 && innPX8 === 0 && emptyRefused;
     return {
       pass,
-      detail: `broken unbounded Promise.all flagged P-X8=${brokenFlagged}; generated bullmq P-X8=${bullPX8}, inngest P-X8=${innPX8} (both must be 0 — bounded fan-out)`,
+      detail: `broken unbounded Promise.all flagged P-X8=${brokenFlagged}; generated bullmq P-X8=${bullPX8}, inngest P-X8=${innPX8} (both must be 0 — bounded fan-out); audit of an empty directory is an error=${emptyRefused}`,
     };
   },
 };

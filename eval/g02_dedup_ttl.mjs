@@ -9,6 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DETECTORS } from "../src/backend/audit/detectors.js";
 import { REPO_ROOT, scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 // Provider retry windows in seconds (brain O-8/P-X5): the dedup TTL MUST cover the
@@ -24,6 +25,22 @@ const task = {
   sids: ["S-3"],
   title: "Dedup TTL ≥ provider retry window (Stripe 3d / Svix 24h) — short TTL flagged P-X5",
   async run() {
+    // 0) a time written as a product is judged by its value, not by its first factor.
+    /** @type {[string, string, number][]} */
+    const products = [
+      ["P-X5", "claim(id, { ttlSeconds: 6 * 3600 });", 1],
+      ["P-X5", "claim(id, { ttlMs: 60 * 60 * 1000 });", 1],
+      ["P-X5", "claim(id, { ttlMs: 1000 * 60 * 60 });", 1],
+      ["P-X5", "claim(id, { ttlSeconds: 60 * 60 * 24 * 7 });", 0],
+      ["P-X5", "claim(id, { ttlMs: 1000 * 60 * 60 * 24 * 7 });", 0],
+      ["P-B4", "lockDuration: 5 * 1000,", 1],
+      ["P-B4", "lockDuration: 5 * 60 * 1000,", 0],
+    ];
+    for (const [pitfall, code, want] of products) {
+      const got = DETECTORS.find((d) => d.pitfall === pitfall)?.test(code, "jobs.js").length;
+      if (got !== want) return { pass: false, detail: `${pitfall} on \`${code}\` gave ${got} finding(s) (must be ${want})` };
+    }
+
     // 1) bee's OWN generated stripe webhook must size the TTL ≥ Stripe's 3-day window.
     const tmpl = readFileSync(join(REPO_ROOT, "src", "backend", "webhook", "templates", "stripe.js"), "utf8");
     // The template encodes `ttlSeconds: 3 * 24 * 3600` and "≥3 days" / "3 days".

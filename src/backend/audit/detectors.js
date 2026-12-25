@@ -52,6 +52,15 @@ function stripComments(content) {
     .replace(/(^|[^:])\/\/[^\n]*/g, "$1"); // line comments (avoid eating http://)
 }
 
+/**
+ * Value of a literal product: "6 * 3600" → 21600, "21600" → 21600.
+ * @param {string} expr
+ * @returns {number}
+ */
+function product(expr) {
+  return expr.split("*").reduce((n, factor) => n * Number(factor), 1);
+}
+
 /** @type {Detector[]} */
 export const DETECTORS = [
   {
@@ -93,7 +102,12 @@ export const DETECTORS = [
       const hasExp = /backoff\s*:\s*\{[^}]*type\s*:\s*['"]exponential['"]/.test(code);
       const hasJitter = /\bjitter\b/i.test(code);
       if (!hasExp || hasJitter) return [];
-      return linesMatching(c, /backoff\s*:\s*\{[^}]*type\s*:\s*['"]exponential['"]/);
+      // Match on the whole file: a formatted config puts `type` on its own line.
+      const lines = c.split("\n");
+      return [...c.matchAll(/backoff\s*:\s*\{[^}]*type\s*:\s*['"]exponential['"]/g)].map((m) => {
+        const line = c.slice(0, m.index).split("\n").length;
+        return { line, snippet: lines[line - 1].trim().slice(0, 160) };
+      });
     },
   },
   {
@@ -131,9 +145,10 @@ export const DETECTORS = [
         // ttlSeconds: 3600 | EX 3600 | setex(`key`, 21600, …) | expire(key, 21600)
         // The TTL number can be the 2nd/3rd arg, so allow a wider gap to the digits
         // but require a sub-day value (< 86400) — that's the P-X5 smell on a webhook.
-        const m = /(?:ttl\w*|expire\w*|setex|\bEX\b)[^0-9\n]{0,40}?(\d{2,6})(?!\d)/i.exec(l.replace(/(\d)_(?=\d)/g, "$1")); // 21_600 → 21600
+        const m = /(?:ttl\w*|expire\w*|setex|\bEX\b)[^0-9\n]{0,40}?(\d+(?:\s*\*\s*\d+)+|\d{2,6})(?!\d|\s*\*[^/])/i.exec(l.replace(/(\d)_(?=\d)/g, "$1")); // 21_600 → 21600
         if (m) {
-          const secs = Number(m[1]);
+          const isMs = /\*\s*1000\b|\b1000\s*\*/.test(m[1]); // a factor of 1000 means milliseconds
+          const secs = product(m[1]) / (isMs ? 1000 : 1);
           if (secs >= 60 && secs < 86400) out.push({ line: i + 1, snippet: l.trim().slice(0, 160) });
         }
       }
@@ -173,7 +188,7 @@ export const DETECTORS = [
       if (!isConsumer) return [];
       const hasIdem = /ON CONFLICT|UNIQUE|idempotenc|dedup|claim\(|jobId/i.test(code);
       if (hasIdem) return [];
-      const entry = linesMatching(c, /new Worker\(|\.process\(/);
+      const entry = linesMatching(c, /new Worker\(|\.process\(|\bon\(['"]message['"]/); // \b: not json("message")
       return entry.length ? [entry[0]] : [];
     },
   },
@@ -206,8 +221,8 @@ export const DETECTORS = [
       const out = [];
       const lines = c.split("\n");
       for (let i = 0; i < lines.length; i += 1) {
-        const m = /lockDuration\s*:\s*(\d+)/.exec(lines[i].replace(/(\d)_(?=\d)/g, "$1")); // 60_000 → 60000
-        if (m && Number(m[1]) < 30000) out.push({ line: i + 1, snippet: lines[i].trim().slice(0, 160) });
+        const m = /lockDuration\s*:\s*(\d+(?:\s*\*\s*\d+)*)(?!\d|\s*\*[^/])/.exec(lines[i].replace(/(\d)_(?=\d)/g, "$1")); // 60_000 → 60000
+        if (m && product(m[1]) < 30000) out.push({ line: i + 1, snippet: lines[i].trim().slice(0, 160) });
       }
       return out;
     },

@@ -44,6 +44,11 @@ const DLQ_SUFFIX = "-dlq";
 export function connectionOpts(redisUrl, opts = {}) {
   const url = redisUrl || process.env.REDIS_URL || "redis://localhost:6379";
   const u = new URL(url);
+  // "host:6379" parses as a scheme with an empty host, which would mean localhost. A host
+  // named "redis" even gives the right scheme, so look for the "//" too.
+  if (!u.hostname && !/^rediss?:\/\//.test(u.href)) {
+    throw new Error("the Redis URL must start with redis:// (for example redis://host:6379)");
+  }
   /** @type {Record<string, unknown>} */
   const connection = {
     host: u.hostname,
@@ -85,8 +90,15 @@ function decodePassword(password) {
  * @returns {string}
  */
 export function deriveKey(id, data) {
+  // An empty id is an unset variable, not "no id": a payload key would collapse unrelated jobs.
+  if (id === "") throw new Error("the idempotency key (id) is empty; give it a value or leave it out");
   if (id) return id;
-  const json = JSON.stringify(data ?? {});
+  // Sort the fields, so the same payload with its fields in another order keeps its key.
+  const json = JSON.stringify(data ?? {}, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  );
   return "auto-" + createHash("sha256").update(json).digest("hex").slice(0, 24);
 }
 
@@ -266,8 +278,9 @@ export class WorkerHandle {
       let idleSince = 0;
       // poll the queue counts (the only state that matters for "drained")
       while (Date.now() - start < timeoutMs) {
-        const counts = await Promise.race([q.getJobCounts("waiting", "active", "delayed"), deadline]);
-        const pending = (counts.waiting ?? 0) + (counts.active ?? 0) + (counts.delayed ?? 0);
+        // A paused queue keeps its waiting jobs under "paused"; jobs with a priority sit in "prioritized".
+        const counts = await Promise.race([q.getJobCounts("waiting", "paused", "prioritized", "active", "delayed"), deadline]);
+        const pending = Object.values(counts).reduce((sum, n) => sum + n, 0);
         if (pending === 0) {
           if (idleSince === 0) idleSince = Date.now();
           if (Date.now() - idleSince >= idleMs) return true; // stably empty

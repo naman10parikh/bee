@@ -24,15 +24,17 @@ fi
 # "no run captured yet" note (the cockpit still boots — read-mostly, never blocks on infra).
 REDIS_URL="${REDIS_URL:-redis://localhost:6379}"
 if [ ! -f web/queue-result.json ]; then
-  REDIS_HOSTPORT="${REDIS_URL#redis://}"
+  REDIS_HOSTPORT="${REDIS_URL#*://}"
+  REDIS_HOSTPORT="${REDIS_HOSTPORT##*@}" # drop user:password, it must never be printed
+  REDIS_HOSTPORT="${REDIS_HOSTPORT%%/*}" # drop the /db suffix
   REDIS_HOST="${REDIS_HOSTPORT%%:*}"
   REDIS_PORT="${REDIS_HOSTPORT##*:}"
   [ "$REDIS_PORT" = "$REDIS_HOSTPORT" ] && REDIS_PORT=6379
   if command -v redis-cli >/dev/null 2>&1 && redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" ping >/dev/null 2>&1; then
-    echo "warming queue/DLQ cache in the background against $REDIS_URL (web/queue-result.json)…" >&2
+    echo "warming queue/DLQ cache in the background against $REDIS_HOST:$REDIS_PORT (web/queue-result.json)…" >&2
     ( REDIS_URL="$REDIS_URL" node src/backend/dispatch/route.js --json > web/queue-result.json 2>/dev/null || rm -f web/queue-result.json ) &
   else
-    echo "no Redis reachable at $REDIS_URL — Queue & DLQ view will show 'no run captured yet' (start a Redis + re-run to populate)" >&2
+    echo "no Redis reachable at $REDIS_HOST:$REDIS_PORT — Queue & DLQ view will show 'no run captured yet' (start a Redis + re-run to populate)" >&2
   fi
 fi
 

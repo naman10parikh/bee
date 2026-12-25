@@ -9,7 +9,7 @@
 // Provider event-ID + retry-window facts from brain (O-6/O-8): Stripe `event.id`,
 // live retry ≥3 days; Shopify `X-Shopify-Webhook-Id`, ≥4h (24h safe); Svix `webhook-id`, ≥24h.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripeFiles } from "./templates/stripe.js";
 import { shopifyFiles } from "./templates/shopify.js";
@@ -36,6 +36,14 @@ export function wireWebhook(opts) {
     );
   }
   const files = gen();
+  // Never replace a file the caller already has (its own README.md, an edited handler).
+  const clash = files.filter((f) => {
+    const target = join(opts.out, f.path);
+    return existsSync(target) && readFileSync(target, "utf8") !== f.content;
+  });
+  if (clash.length > 0) {
+    throw new Error(`${opts.out} already has a different ${clash.map((f) => f.path).join(", ")}; nothing was written. Use an empty --out <dir>.`);
+  }
   mkdirSync(opts.out, { recursive: true });
   /** @type {string[]} */
   const written = [];

@@ -156,7 +156,17 @@ async function cachedJson(file, note) {
   }
 }
 
-const server = createServer(async (req, res) => {
+// A throw while handling one request (a path like `//` that is no URL, a NUL byte in a query) answers
+// 500 for that request. Unhandled, it would end the whole process.
+const server = createServer((req, res) => {
+  handle(req, res).catch((err) => {
+    process.stderr.write(`[bee-cockpit] request failed: ${err instanceof Error ? err.message : String(err)}\n`);
+    if (res.headersSent) res.destroy();
+    else sendJson(res, 500, { ok: false, error: "request failed" });
+  });
+});
+
+async function handle(req, res) {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = url.pathname;
 
@@ -257,7 +267,7 @@ const server = createServer(async (req, res) => {
 
   res.writeHead(404, { "content-type": "text/plain" });
   res.end("not found");
-});
+}
 
 // 127.0.0.1 only: the cockpit is for this machine, never for the rest of the network.
 server.listen(PORT, "127.0.0.1", () => {

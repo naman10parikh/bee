@@ -112,10 +112,21 @@ function renderMarkdown(md) {
   return html;
 }
 
+// The newest action owns #brain-pane: a late reply to an older one, or a search still waiting on its
+// typing delay, must not draw over it.
+let brainSeq = 0;
+function claimBrainPane() {
+  clearTimeout(brainTimer);
+  brainSeq += 1;
+  return brainSeq;
+}
+
 async function renderBrainDoc(file) {
   const pane = $("#brain-pane");
+  const seq = claimBrainPane();
   pane.innerHTML = `<div class="loading">loading ${esc(file)}</div>`;
   const r = await getJson(`/api/brain-doc?file=${encodeURIComponent(file)}`);
+  if (seq !== brainSeq) return;
   if (!r.ok) {
     pane.innerHTML = `<div class="empty note">Could not load ${esc(file)}${r.error ? " — " + esc(r.error) : ""}</div>`;
     return;
@@ -136,10 +147,13 @@ function hitCard(h) {
 
 async function runBrainSearch(q) {
   const pane = $("#brain-pane");
+  const seq = claimBrainPane();
   if (!q.trim()) { pane.innerHTML = `<div class="empty">Search above, or pick an artifact on the left to read it.</div>`; return; }
   pane.innerHTML = `<div class="loading">searching the brain</div>`;
   const r = await getJson(`/api/brain?q=${encodeURIComponent(q)}`);
+  if (seq !== brainSeq) return;
   const hits = Array.isArray(r) ? r : r.hits || [];
+  if (r.ok === false) { pane.innerHTML = `<div class="empty note">Search failed${r.error ? " — " + esc(r.error) : ""}</div>`; return; }
   if (!hits.length) { pane.innerHTML = `<div class="empty note">No hits for “${esc(q)}”. Try fewer / different terms.</div>`; return; }
   pane.innerHTML = `<div class="count" style="margin-bottom:0.8rem">${hits.length} hit${hits.length === 1 ? "" : "s"} for “${esc(q)}”</div><div class="cards">${hits.map(hitCard).join("")}</div>`;
   $$("#brain-pane .card.click").forEach((c) =>
@@ -151,8 +165,10 @@ async function runBrainSearch(q) {
 async function openExplainInline(id) {
   const pane = $("#brain-pane");
   const back = pane.innerHTML;
+  const seq = claimBrainPane();
   pane.innerHTML = `<div class="loading">loading ${esc(id)}</div>`;
   const r = await getJson(`/api/explain?id=${encodeURIComponent(id)}`);
+  if (seq !== brainSeq) return;
   if (!r || r.ok === false || !r.body) {
     pane.innerHTML = `<div class="empty note">Could not explain ${esc(id)}${r && r.error ? " — " + esc(r.error) : ""}</div>`;
     return;
@@ -187,6 +203,11 @@ async function loadRuns() {
   const pane = $("#runs-pane");
   pane.innerHTML = `<div class="loading">loading runs</div>`;
   const r = await getJson("/api/runs?limit=100");
+  if (!r.ok) {
+    $("#runs-count").textContent = "";
+    pane.innerHTML = `<div class="empty note">Could not load the run log${r.error ? " — " + esc(r.error) : ""}</div>`;
+    return;
+  }
   const runs = r.runs || [];
   $("#runs-count").textContent = r.total ? `${r.total} total runs · showing ${runs.length} newest` : "";
   if (!runs.length) {
@@ -249,7 +270,8 @@ async function loadQueue() {
     <div class="metric"><div class="v err num">${esc(dlq)}</div><div class="k">DLQ depth</div><div class="sub">redrive-able dead-letter records (O-10/S-1)</div></div>
   </div>`;
 
-  const jobs = `<h3 class="serif" style="font-size:1.1rem;margin:0 0 0.7rem">Jobs this run</h3>
+  // These rows describe a run that held. The report has no per-job outcome, so a failed run shows only its metrics.
+  const jobs = !held ? "" : `<h3 class="serif" style="font-size:1.1rem;margin:0 0 0.7rem">Jobs this run</h3>
     <div class="jobrow"><span class="jid">order-42</span><span class="meta">first enqueue — processed, effect applied</span><span class="pill ok"><span class="dot ok"></span>effect ✓</span></div>
     <div class="jobrow"><span class="jid">order-42 <span class="muted">(duplicate)</span></span><span class="meta">same idempotency key — ${dupDeduped === true ? "deduped at enqueue (deduped:true)" : "absorbed by the DB unique constraint"}</span><span class="pill warn"><span class="dot warn"></span>${dupDeduped === true ? "deduped" : "no-op effect"}</span></div>
     <div class="jobrow"><span class="jid">poison-1</span><span class="meta">forced failure — retried with jittered backoff, attempts exhausted</span><span class="pill err"><span class="dot err"></span>dead-lettered</span></div>`;
@@ -321,6 +343,7 @@ async function askSearch() {
   out.innerHTML = `<div class="loading">asking bee</div>`;
   const r = await getJson(`/api/brain?q=${encodeURIComponent(q)}`);
   const hits = Array.isArray(r) ? r : r.hits || [];
+  if (r.ok === false) { out.innerHTML = `<div class="empty note">Search failed${r.error ? " — " + esc(r.error) : ""}</div>`; return; }
   if (!hits.length) { out.innerHTML = `<div class="empty note">bee found nothing for “${esc(q)}”.</div>`; return; }
   out.innerHTML = `<div class="cards">${hits.slice(0, 5).map(hitCard).join("")}</div>`;
   $$("#ask-answer .card.click").forEach((c) =>

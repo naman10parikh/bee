@@ -23,6 +23,19 @@ const task = {
     const o = r.json;
     if (!o) return { pass: false, detail: "pick-tool --profile complex produced no JSON" };
 
+    // Over MCP, structuredContent must be an object or absent. `bee brain` returns an array.
+    {
+      const { spawnSync } = await import("node:child_process");
+      const { join } = await import("node:path");
+      const { REPO_ROOT } = await import("./_lib.mjs");
+      const req = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_brain", arguments: { query: "dedup ttl" } } };
+      const s = spawnSync(process.execPath, [join(REPO_ROOT, "src", "backend", "mcp", "server.js")], { input: JSON.stringify(req) + "\n", encoding: "utf8", timeout: 15_000 });
+      const result = JSON.parse(s.stdout).result;
+      if (Array.isArray(result.structuredContent) || !Array.isArray(JSON.parse(result.content[0].text))) {
+        return { pass: false, detail: "search_brain over MCP must return its hits as text, with no array in structuredContent" };
+      }
+    }
+
     const recommendsTemporal = /temporal/i.test(o.recommendation ?? "");
     const blob = JSON.stringify(o);
     const namesOneWayDoor = /one-way|reversib/i.test(blob);

@@ -17,10 +17,16 @@ import { emit, note, fail } from "../cli/output.js";
 export default async function run({ flags }) {
   const queue = str(flags, "queue");
   if (!queue) fail("`bee worker` requires --queue <name>");
+  // A bare flag (e.g. an unset shell variable) parses as `true`: the worker would drain a queue,
+  // or open a new empty ledger, named "true". Refuse it.
+  for (const name of ["queue", "db"]) {
+    if (flags[name] === true) fail(`--${name} needs a value`);
+  }
 
   const concurrency = int(flags, "concurrency", 1);
   const json = bool(flags, "json");
   const drain = bool(flags, "drain");
+  const timeoutMs = int(flags, "timeout", 15000); // read before the worker starts: a bad value exits
 
   const handle = startWorker({
     queue,
@@ -31,7 +37,7 @@ export default async function run({ flags }) {
 
   if (drain) {
     // One-shot: wait for the queue to drain, then report and exit cleanly.
-    const drained = await handle.drain({ timeoutMs: int(flags, "timeout", 15000) });
+    const drained = await handle.drain({ timeoutMs });
     const dlq = await handle.dlqCount();
     const result = {
       started: true,

@@ -56,6 +56,10 @@ export function connectionOpts(redisUrl, opts = {}) {
     // P-B10 — connection loss is retryable, not a job failure.
     maxRetriesPerRequest: null,
     ...(u.password ? { password: decodePassword(u.password) } : {}),
+    // A username only counts with a password: Redis has no login by name alone.
+    ...(u.username && u.password ? { username: decodePassword(u.username) } : {}),
+    ...(/^\/\d+$/.test(u.pathname) ? { db: Number(u.pathname.slice(1)) } : {}),
+    ...(u.protocol === "rediss:" ? { tls: {} } : {}),
   };
   if (opts.oneShot) {
     // Give up after ~5 connection attempts (~1.5s total) so a one-shot CLI command

@@ -7,10 +7,11 @@
 // do NOT ship an unbounded Promise.all fan-out → audit finds ZERO P-X8. No
 // self-grading: the gate is broken=flagged, generated=clean.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runBee, scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
+import { BEE_CLI, runBee, scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 /** @type {import("./runner.mjs").GoldenTask} */
 const task = {
@@ -36,6 +37,22 @@ const task = {
     const empty = await runBee(["audit", emptyDir, "--json"]);
     rmSync(emptyDir, { recursive: true, force: true });
     const emptyRefused = empty.code === 1;
+
+    // A second directory must be refused, not skipped in silence.
+    const cleanDir = mkdtempSync(join(tmpdir(), "bee-eval-clean-"));
+    writeFileSync(join(cleanDir, "ok.js"), "export {};\n");
+    const two = await runBee(["audit", cleanDir, BROKEN_FIXTURE, "--json"]);
+    rmSync(cleanDir, { recursive: true, force: true });
+    if (two.code !== 1) return { pass: false, detail: `audit of a clean and a broken directory exited ${two.code} (must be 1: only one is scanned)` };
+
+    // `bee audit .` must name a hidden path as it is on disk, with its leading dot.
+    const hiddenDir = mkdtempSync(join(tmpdir(), "bee-eval-hidden-"));
+    mkdirSync(join(hiddenDir, ".jobs"));
+    writeFileSync(join(hiddenDir, ".jobs", "fan.js"), "await Promise.all(items.map(run));\n");
+    const hidden = spawnSync(process.execPath, [BEE_CLI, "audit", ".", "--json"], { cwd: hiddenDir, encoding: "utf8", timeout: 15_000 });
+    rmSync(hiddenDir, { recursive: true, force: true });
+    const hiddenFile = JSON.parse(hidden.stdout).findings[0]?.file;
+    if (hiddenFile !== join(".jobs", "fan.js")) return { pass: false, detail: `bee audit . reported ${hiddenFile} (must be .jobs/fan.js)` };
 
     const pass = brokenFlagged && bullPX8 === 0 && innPX8 === 0 && emptyRefused;
     return {

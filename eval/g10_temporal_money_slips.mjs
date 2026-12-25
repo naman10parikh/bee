@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { REPO_ROOT, runBee, scaffoldAndAudit } from "./_lib.mjs";
+import { chunkBrainFile } from "../src/backend/brain/index.js";
 
 /** @type {import("./runner.mjs").GoldenTask} */
 const task = {
@@ -25,6 +26,13 @@ const task = {
     // (a) `bee explain S-13` returns the 10-money-slips family with a real body.
     const ex = await runBee(["explain", "S-13", "--json"]);
     const explainOk = Boolean(ex.json) && /money|duplicate/i.test(ex.json.heading ?? "") && (ex.json.body ?? "").length > 100;
+
+    // An entry keeps its own sub-headings, and ends at a section heading or a `---` line.
+    const chunks = chunkBrainFile("## S-1 — one\nbody\n### Detail\nkept\n## Summary\nfooter\n### O-2 — two\nbody\n\n---\n\n> footer\n", "x.md");
+    const texts = chunks.map((c) => c.text);
+    if (texts.length !== 2 || !texts[0].includes("kept") || texts.some((t) => /Summary|footer/.test(t))) {
+      return { pass: false, detail: `a brain entry took in the text after it: ${JSON.stringify(texts)}` };
+    }
 
     // (b) bee's OWN generated Temporal layer encodes the four load-bearing fixes.
     const { outDir, audit, cleanup } = await scaffoldAndAudit("temporal");

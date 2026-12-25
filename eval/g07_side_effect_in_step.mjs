@@ -7,6 +7,7 @@
 // scaffolded inngest layer wraps every side effect → audit finds ZERO P-I1 (the
 // wrapped runs 1×). No self-grading: the gate is broken=flagged, generated=clean.
 
+import { DETECTORS } from "../src/backend/audit/detectors.js";
 import { scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 /** @type {import("./runner.mjs").GoldenTask} */
@@ -25,6 +26,24 @@ const task = {
     const { audit, cleanup } = await scaffoldAndAudit("inngest");
     const genPI1 = (audit?.findings ?? []).filter((/** @type {any} */ f) => f.pitfall === "P-I1").length;
     cleanup();
+
+    // Code inside a multi-line step.run callback is wrapped. A step id (line 7) and code
+    // after the calls (line 10) are not.
+    const multiLine = [
+      'inngest.createFunction({ id: "a" }, { event: "b" }, async ({ step }) => {',
+      '  await step.run("charge :)", async () => {',
+      '    await fetch("https://example.com"); // (',
+      "    return Date.now();",
+      "  });",
+      "  await step.run(",
+      "    `mail-${Date.now()}`,",
+      "    async () => Date.now(),",
+      "  );",
+      "  return Math.random();",
+      "});",
+    ].join("\n");
+    const hitLines = (DETECTORS.find((d) => d.pitfall === "P-I1")?.test(multiLine, "fn.js") ?? []).map((h) => h.line);
+    if (hitLines.join() !== "7,10") return { pass: false, detail: `P-I1 on multi-line step.run calls flagged lines [${hitLines.join()}] (must be 7,10)` };
 
     const pass = brokenFlagged && genPI1 === 0;
     return {

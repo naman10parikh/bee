@@ -66,6 +66,13 @@ process.exit(0);
     const p = plan();
     const disciplineStated = /Monitor/.test(p.discipline) && /line-buffered/.test(p.discipline);
 
+    // `-h` and `-v` are global options, so they must work after a command too.
+    const help = await runBee(["audit", "-h"]);
+    const version = await runBee(["audit", "-v"]);
+    if (help.code !== 0 || !help.stdout.includes("USAGE") || version.code !== 0 || !/^\d+\.\d+\.\d+/.test(version.stdout)) {
+      return { pass: false, detail: `bee audit -h exited ${help.code}, bee audit -v exited ${version.code} (both must be 0 and print the help and the version)` };
+    }
+
     // The polling pitfall is found with `--json` first too: the flag must not eat the ID.
     const polling = await runBee(["explain", "--json", "P-X9"]);
     const explained = polling.code === 0 && polling.json?.id === "P-X9";

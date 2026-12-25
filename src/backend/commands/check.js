@@ -22,6 +22,11 @@ export default async function run({ flags }) {
   emit(json, result, (r) => {
     const lines = [`checked ${r.checked} package(s) (online: ${r.online})`];
     for (const res of r.results) {
+      // A --below-floor result has no registry version or note; it carries its own message.
+      if (res.message) {
+        lines.push(`  ${res.message}`);
+        continue;
+      }
       const flag = res.belowFloor ? " ⚠ BELOW-FLOOR" : res.drift === true ? " ↑ stale" : "";
       lines.push(`  ${res.pkg}@${res.pinned}  latest=${res.latest}${flag}  — ${res.note}`);
     }

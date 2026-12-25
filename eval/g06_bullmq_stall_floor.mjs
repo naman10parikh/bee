@@ -37,6 +37,12 @@ const task = {
     const emptyVersion = await runBee(["check", "--below-floor", "", "--offline", "--json"]);
     const emptyRefused = emptyVersion.code === 1;
 
+    //    The text output must say what to do, with no "undefined" in it.
+    const belowText = await runBee(["check", "--below-floor", "5.76.8"]);
+    if (belowText.stdout.includes("undefined") || !belowText.stdout.includes(`Upgrade to ≥${FLOOR}`)) {
+      return { pass: false, detail: `bee check --below-floor text output is wrong: ${belowText.stdout}` };
+    }
+
     // 2) bee's OWN scaffolded BullMQ layer pins ≥5.78.1 (exact, not floating).
     const { outDir, audit, cleanup } = await scaffoldAndAudit("bullmq");
     const scaffoldDeadLettersStall = /UnrecoverableError/.test(readFileSync(join(outDir, "worker.js"), "utf8"));

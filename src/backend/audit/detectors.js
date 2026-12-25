@@ -53,6 +53,33 @@ function stripComments(content) {
 }
 
 /**
+ * Blank out the callback of each `step.run(id, callback)` call and keep every line number.
+ * The id stays: it is evaluated outside the step. A call whose closing bracket is not
+ * found is left as it is, so nothing after it is hidden.
+ * @param {string} content
+ * @returns {string}
+ */
+function blankStepRuns(content) {
+  const blank = (/** @type {string} */ s) => s.replace(/[^\n]/g, " ");
+  // Brackets and commas in comments, strings and escapes do not count.
+  const code = content.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\\./g, blank);
+  let out = content;
+  for (const m of code.matchAll(/\bstep\.run\s*(?:<[^(]*>)?\s*\(/g)) {
+    let end = m.index + m[0].length;
+    let from = 0; // the first comma of the call itself, after the id
+    let depth = 1;
+    while (depth > 0 && end < code.length) {
+      if (code[end] === "(") depth += 1;
+      else if (code[end] === ")") depth -= 1;
+      else if (code[end] === "," && depth === 1 && from === 0) from = end;
+      end += 1;
+    }
+    if (depth === 0 && from > 0) out = out.slice(0, from) + blank(out.slice(from, end)) + out.slice(end);
+  }
+  return out;
+}
+
+/**
  * Value of a literal product: "6 * 3600" → 21600, "21600" → 21600.
  * @param {string} expr
  * @returns {number}
@@ -76,14 +103,15 @@ export const DETECTORS = [
     test: (c, p) => {
       if (!isCode(p)) return [];
       // Heuristic: an Inngest function body (has `step` param / createFunction) with a
-      // bare `await fetch(`/`Date.now()`/`Math.random()` NOT on a `step.run(` line.
+      // bare `await fetch(`/`Date.now()`/`Math.random()` NOT inside a `step.run(` callback.
       if (!/createFunction|async\s*\(\s*\{[^}]*step/.test(c)) return [];
       const out = [];
       const lines = c.split("\n");
+      const outside = blankStepRuns(c).split("\n");
       for (let i = 0; i < lines.length; i += 1) {
         const l = lines[i];
         if (/\bstep\.(run|sleep|waitForEvent)\b/.test(l)) continue; // inside a step → fine
-        if (/\bawait\s+fetch\(|\bDate\.now\(\)|\bMath\.random\(\)/.test(l)) {
+        if (/\bawait\s+fetch\(|\bDate\.now\(\)|\bMath\.random\(\)/.test(outside[i])) {
           out.push({ line: i + 1, snippet: l.trim().slice(0, 160) });
         }
       }

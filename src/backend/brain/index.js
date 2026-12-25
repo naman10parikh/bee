@@ -27,6 +27,8 @@ const ID_HEADING = /^#{2,4}\s+((?:P|S|O|G)-[A-Za-z]*\d+|JTBD-\d+)\b[^\n]*/;
 /**
  * Parse one brain markdown file into ID-headed chunks. Content before the first
  * ID heading (front-matter / intro) is ignored for the index (it has no ID to cite).
+ * An entry ends at the next ID heading, at any heading of its own level or higher, or at
+ * a `---` line. The text after that has no ID to cite either.
  * @param {string} content
  * @param {string} file
  * @returns {BrainChunk[]}
@@ -37,6 +39,7 @@ export function chunkBrainFile(content, file) {
   const chunks = [];
   /** @type {BrainChunk|null} */
   let cur = null;
+  let level = 0; // the number of # in the current entry's heading
   for (const line of lines) {
     const m = ID_HEADING.exec(line);
     if (m) {
@@ -48,6 +51,10 @@ export function chunkBrainFile(content, file) {
         heading: line.replace(/^#{2,4}\s+/, "").trim(),
         text: line + "\n",
       };
+      level = line.search(/[^#]/);
+    } else if (cur && (/^---\s*$/.test(line) || (/^#+\s/.test(line) && line.search(/[^#]/) <= level))) {
+      chunks.push(cur);
+      cur = null;
     } else if (cur) {
       cur.text += line + "\n";
     }

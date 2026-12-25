@@ -8,9 +8,11 @@
 // setTimeout as a wait → audit finds ZERO P-X2 on them. No self-grading: the gate is
 // broken=flagged, generated=clean.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { audit } from "../src/backend/audit/index.js";
 import { scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 /** @type {import("./runner.mjs").GoldenTask} */
@@ -24,6 +26,17 @@ const task = {
     // Broken fixture: a Promise-wrapped setTimeout used as a long durable wait → P-X2.
     const broken = await auditDir(BROKEN_FIXTURE);
     const brokenFlagged = (broken?.findings ?? []).some((/** @type {any} */ f) => f.pitfall === "P-X2");
+
+    // A symlink back to the audited directory must not repeat the scan or the finding.
+    const linkedDir = mkdtempSync(join(tmpdir(), "bee-eval-link-"));
+    mkdirSync(join(linkedDir, "sub"));
+    writeFileSync(join(linkedDir, "wait.js"), "await new Promise((r) => setTimeout(r, 300000));\n");
+    symlinkSync(linkedDir, join(linkedDir, "sub", "up"), "dir");
+    const linked = audit(linkedDir);
+    rmSync(linkedDir, { recursive: true, force: true });
+    if (linked.scanned !== 1 || linked.byPitfall["P-X2"] !== 1) {
+      return { pass: false, detail: `a symlink to the parent gave ${linked.scanned} scanned files and ${linked.byPitfall["P-X2"]} P-X2 findings (must be 1 and 1)` };
+    }
 
     // bee's OWN scaffolds (bullmq + temporal) must NOT use a blocking setTimeout-as-wait.
     const bull = await scaffoldAndAudit("bullmq");

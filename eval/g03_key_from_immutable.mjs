@@ -96,6 +96,13 @@ const task = {
       const password = (/** @type {string} */ url) => /** @type {any} */ (connectionOpts(url).connection).password;
       const passwordDecoded = password("redis://:p%40ss%2F1@localhost:6379") === "p@ss/1" && password("redis://:100%@localhost:6379") === "100%";
 
+      // The rest of the URL counts too: TLS, the username and the database number.
+      const full = /** @type {any} */ (connectionOpts("rediss://work%40er:pw@localhost:6380/2").connection);
+      const plain = /** @type {any} */ (connectionOpts("redis://localhost:6379").connection);
+      if (!full.tls || full.username !== "work@er" || full.db !== 2 || plain.tls || plain.username || plain.db) {
+        return { pass: false, detail: `rediss:// URL gave tls=${Boolean(full.tls)}, username=${full.username}, db=${full.db} (must be true, work@er, 2), or a plain URL gained one of them` };
+      }
+
       const pass = sameKey && differentKey && twoToOne && distinctEffect && total === 2 && passwordDecoded;
       return {
         pass,

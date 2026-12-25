@@ -2,8 +2,8 @@
 // keyed by P-ID (brain/KNOWN-PITFALLS.md). The honest auditor: it reports what it
 // can prove from the source, cites the pitfall by ID + the file:line + the fix.
 
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, extname } from "node:path";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { join, extname, relative } from "node:path";
 import { DETECTORS } from "./detectors.js";
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".bee", "dist", ".next"]);
@@ -17,10 +17,16 @@ const TEXT_EXT = new Set([".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", 
 function collectFiles(dir) {
   /** @type {string[]} */
   const out = [];
+  // Real paths already walked: a symlink to a parent would otherwise loop.
+  /** @type {Set<string>} */
+  const seen = new Set();
   /** @param {string} d */
   function walk(d) {
     let entries;
     try {
+      const real = realpathSync(d);
+      if (seen.has(real)) return;
+      seen.add(real);
       entries = readdirSync(d);
     } catch {
       return;
@@ -60,7 +66,7 @@ export function audit(dir) {
     } catch {
       continue;
     }
-    const rel = file.startsWith(dir) ? file.slice(dir.length).replace(/^[/\\]/, "") : file;
+    const rel = relative(dir, file);
     for (const det of DETECTORS) {
       const hits = det.test(content, file);
       for (const h of hits) {

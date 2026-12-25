@@ -94,7 +94,9 @@ const worker = new Worker(
 );
 
 worker.on("failed", async (job, err) => {
-  if (job && job.attemptsMade >= (job.opts.attempts ?? 3)) {
+  // BullMQ raises an UnrecoverableError for a job that stalled past maxStalledCount and
+  // never retries it, so it is final even with attempts left.
+  if (job && (err?.name === "UnrecoverableError" || job.attemptsMade >= (job.opts.attempts ?? 3))) {
     // Exhausted → move to the redrive-able DLQ (O-10).
     await dlq.add("dead", { originalJobId: job.id, data: job.data, reason: err?.message });
   }

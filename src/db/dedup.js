@@ -28,6 +28,8 @@ export function openDedupStore(path) {
     mkdirSync(dirname(dbPath), { recursive: true });
   }
   const db = new DatabaseSync(dbPath);
+  // Wait for another process's write lock. The default is 0: throw "database is locked" at once.
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec(`
     CREATE TABLE IF NOT EXISTS effects (

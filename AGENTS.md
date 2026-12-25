@@ -81,7 +81,7 @@ seven run without it (`check_versions` calls `npm view` unless it is offline).
 - **Do not use a plain integer or a `:` in `--id`.** BullMQ rejects them as job IDs.
 - **`enqueue` and `worker` read only the host, port and password from `REDIS_URL`.** A `rediss://` URL connects
   without TLS, and a username or database number is dropped with no warning.
-- **`bee worker --drain` stops after 15 seconds and still exits 0**, even if jobs are left. Raise it with
+- **`bee worker --drain` stops after 15 seconds**. If jobs are left, it exits 1 with `drained: false`. Raise it with
   `--timeout <ms>`. `effects` counts every row in the ledger, not only this run.
 - **Exit codes:** 1 is an error. 2 from `audit` or `check` means it worked and found a serious problem.
 - **No command moves a job back out of the dead-letter queue yet.**

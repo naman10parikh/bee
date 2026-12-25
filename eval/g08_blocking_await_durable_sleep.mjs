@@ -8,6 +8,9 @@
 // setTimeout as a wait → audit finds ZERO P-X2 on them. No self-grading: the gate is
 // broken=flagged, generated=clean.
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 /** @type {import("./runner.mjs").GoldenTask} */
@@ -30,10 +33,21 @@ const task = {
     const temporalPX2 = (temporal.audit?.findings ?? []).filter((/** @type {any} */ f) => f.pitfall === "P-X2").length;
     temporal.cleanup();
 
-    const pass = brokenFlagged && bullPX2 === 0 && temporalPX2 === 0;
+    // The QStash layer must export a callable POST. The stub has the real shape of the pinned
+    // @upstash/qstash 2.7.20: `serve` returns the request handler itself.
+    const qstash = await scaffoldAndAudit("qstash");
+    const stub = join(qstash.outDir, "node_modules", "@upstash", "qstash");
+    mkdirSync(stub, { recursive: true });
+    writeFileSync(join(stub, "package.json"), JSON.stringify({ name: "@upstash/qstash", type: "module", exports: { "./nextjs": "./nextjs.js" } }));
+    writeFileSync(join(stub, "nextjs.js"), "export const serve = () => async () => new Response();\n");
+    const workflow = await import(pathToFileURL(join(qstash.outDir, "workflow.js")).href);
+    const qstashPost = typeof workflow.POST === "function";
+    qstash.cleanup();
+
+    const pass = brokenFlagged && bullPX2 === 0 && temporalPX2 === 0 && qstashPost;
     return {
       pass,
-      detail: `broken setTimeout-as-wait flagged P-X2=${brokenFlagged}; generated bullmq P-X2=${bullPX2}, temporal P-X2=${temporalPX2} (both must be 0 — durable sleep, not a blocking await)`,
+      detail: `broken setTimeout-as-wait flagged P-X2=${brokenFlagged}; generated bullmq P-X2=${bullPX2}, temporal P-X2=${temporalPX2} (both must be 0 — durable sleep, not a blocking await); generated qstash exports a callable POST=${qstashPost}`,
     };
   },
 };

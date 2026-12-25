@@ -21,6 +21,9 @@ export default async function run({ flags }) {
     return fail(`--data must be valid JSON (got: ${rawData})`);
   }
 
+  // A bare `--id` (e.g. an unset shell variable) parses as `true`. Used as a key it
+  // would collapse unrelated jobs into one, so refuse it.
+  if (flags.id === true) fail("--id needs a value (the idempotency key)");
   const id = str(flags, "id");
   const json = bool(flags, "json");
 

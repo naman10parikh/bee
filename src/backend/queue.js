@@ -50,7 +50,7 @@ export function connectionOpts(redisUrl, opts = {}) {
     port: Number(u.port || 6379),
     // P-B10 — connection loss is retryable, not a job failure.
     maxRetriesPerRequest: null,
-    ...(u.password ? { password: u.password } : {}),
+    ...(u.password ? { password: decodePassword(u.password) } : {}),
   };
   if (opts.oneShot) {
     // Give up after ~5 connection attempts (~1.5s total) so a one-shot CLI command
@@ -61,6 +61,20 @@ export function connectionOpts(redisUrl, opts = {}) {
       times > 5 ? null : Math.min(times * 100, 500);
   }
   return { connection };
+}
+
+/**
+ * `URL` keeps a password percent-encoded; Redis needs the real one. A password with a
+ * bare `%` is not valid encoding, so it is used as written.
+ * @param {string} password
+ * @returns {string}
+ */
+function decodePassword(password) {
+  try {
+    return decodeURIComponent(password);
+  } catch {
+    return password;
+  }
 }
 
 /**
@@ -167,7 +181,9 @@ export function startWorker(opts) {
   // (BullMQ leaves it in `failed`; bee adds the explicit DLQ record + redrive UX).
   worker.on("failed", (job, err) => {
     if (!job) return;
-    if (job.attemptsMade >= (job.opts.attempts ?? DEFAULT_ATTEMPTS)) {
+    // An UnrecoverableError is final on any attempt: BullMQ raises it for a job that stalled
+    // past maxStalledCount, and never retries it.
+    if (err?.name === "UnrecoverableError" || job.attemptsMade >= (job.opts.attempts ?? DEFAULT_ATTEMPTS)) {
       stats.deadLettered += 1;
       const key = String(job.opts.jobId ?? "");
       dlqQueue
@@ -232,29 +248,38 @@ export class WorkerHandle {
    * Wait until the source queue has drained (no waiting/active/delayed jobs) OR a
    * timeout elapses. Used by the acceptance test + CLI one-shot runs.
    * @param {{ timeoutMs?: number, idleMs?: number }} [o]
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>} true = drained; false = timed out with jobs left (or before any look)
    */
   async drain(o = {}) {
     const timeoutMs = o.timeoutMs ?? 15_000;
     const idleMs = o.idleMs ?? 600;
     const q = new Queue(this.queueName, this.conn);
     const start = Date.now();
+    /** @type {NodeJS.Timeout|undefined} */
+    let timer;
+    // With Redis down the awaits below never settle, so each one races this deadline.
+    /** @type {Promise<never>} */
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Redis did not answer before the drain timeout (is it running?)")), Math.min(timeoutMs + 1000, 2 ** 31 - 1)); // setTimeout fires at once above 2^31-1
+    });
     try {
       let idleSince = 0;
       // poll the queue counts (the only state that matters for "drained")
       while (Date.now() - start < timeoutMs) {
-        const counts = await q.getJobCounts("waiting", "active", "delayed");
+        const counts = await Promise.race([q.getJobCounts("waiting", "active", "delayed"), deadline]);
         const pending = (counts.waiting ?? 0) + (counts.active ?? 0) + (counts.delayed ?? 0);
         if (pending === 0) {
           if (idleSince === 0) idleSince = Date.now();
-          if (Date.now() - idleSince >= idleMs) return; // stably empty
+          if (Date.now() - idleSince >= idleMs) return true; // stably empty
         } else {
           idleSince = 0;
         }
         await sleep(120);
       }
+      return idleSince !== 0; // timed out: drained only if the last look found it empty
     } finally {
-      await q.close();
+      await Promise.race([q.close(), deadline]);
+      clearTimeout(timer);
     }
   }
 

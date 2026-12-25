@@ -72,7 +72,14 @@ new Worker(
     // ... handle job.data.type (payment_intent.succeeded, …) — the effect runs once ...
     return { eventId, applied: true };
   },
-  { connection: { host: process.env.REDIS_HOST || "localhost", port: Number(process.env.REDIS_PORT || 6379), maxRetriesPerRequest: null } },
+  {
+    connection: { host: process.env.REDIS_HOST || "localhost", port: Number(process.env.REDIS_PORT || 6379), maxRetriesPerRequest: null },
+    settings: {
+      // The "bee-jitter" strategy the jobs ask for (full jitter, capped at 30s, O-9/P-X6).
+      // Without it BullMQ throws on a failed job and never retries it.
+      backoffStrategy: (attemptsMade) => Math.floor(Math.random() * Math.min(1000 * 2 ** (attemptsMade - 1), 30_000)),
+    },
+  },
 );
 `,
     },

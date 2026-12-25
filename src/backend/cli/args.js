@@ -47,6 +47,9 @@ export function parseArgs(argv) {
       i += 1; // consume the value
     }
   }
+  // `-h` and `-v` are global, so they count after a command too.
+  if (positionals.includes("-h")) flags.help = true;
+  if (positionals.includes("-v")) flags.version = true;
   return { command: positionals[0], positionals: positionals.slice(1), flags };
 }
 

@@ -11,6 +11,8 @@ import { emit, fail } from "../cli/output.js";
 export default async function run({ positionals, flags }) {
   const dir = positionals[0];
   if (!dir) fail("`bee audit` requires a <dir> argument");
+  // An extra directory that is never scanned must not read as clean.
+  if (positionals.length > 1) fail(`\`bee audit\` takes one <dir>, got ${positionals.length}: ${positionals.join(" ")}`);
 
   // A missing / non-directory path must be a hard error, NOT a silent "0 findings"
   // all-clear — a typo'd path ("./my-jobss") would otherwise read as "your jobs

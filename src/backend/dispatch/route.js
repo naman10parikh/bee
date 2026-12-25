@@ -39,7 +39,7 @@ const ACCEPT_QUEUE = "route-accept";
 
 /**
  * Build the ordered step plan.
- * @param {{ redisUrl: string, outDir: string, dbPath: string }} ctx
+ * @param {{ redisUrl: string, outDir: string, dbPath: string, queue: string }} ctx
  * @returns {{ name: string, cmd: string, run: () => Promise<any> }[]}
  */
 function buildSteps(ctx) {
@@ -54,9 +54,9 @@ function buildSteps(ctx) {
       // Enqueue the acceptance pair: a normal job + a DUPLICATE (same id) + a poison job.
       cmd: `bee enqueue --queue ${ACCEPT_QUEUE} --id order-42 (×2 dup) + poison-1`,
       run: async () => {
-        const a = await runBee(["enqueue", "--queue", ACCEPT_QUEUE, "--id", "order-42", "--data", '{"charge":100}', "--redis", ctx.redisUrl, "--json"]);
-        const b = await runBee(["enqueue", "--queue", ACCEPT_QUEUE, "--id", "order-42", "--data", '{"charge":100}', "--redis", ctx.redisUrl, "--json"]);
-        const p = await runBee(["enqueue", "--queue", ACCEPT_QUEUE, "--id", "poison-1", "--data", '{"fail":true}', "--redis", ctx.redisUrl, "--json"]);
+        const a = await runBee(["enqueue", "--queue", ctx.queue, "--id", "order-42", "--data", '{"charge":100}', "--redis", ctx.redisUrl, "--json"]);
+        const b = await runBee(["enqueue", "--queue", ctx.queue, "--id", "order-42", "--data", '{"charge":100}', "--redis", ctx.redisUrl, "--json"]);
+        const p = await runBee(["enqueue", "--queue", ctx.queue, "--id", "poison-1", "--data", '{"fail":true}', "--redis", ctx.redisUrl, "--json"]);
         return { first: a.data, duplicate: b.data, poison: p.data };
       },
     },
@@ -65,7 +65,7 @@ function buildSteps(ctx) {
       // Drain the queue once with an idempotent worker (process + retry + dlq happen here);
       // we split the observable outcomes into the next two named steps for the contract.
       cmd: `bee worker --queue ${ACCEPT_QUEUE} --concurrency 4 --drain`,
-      run: () => runBee(["worker", "--queue", ACCEPT_QUEUE, "--concurrency", "4", "--drain", "--redis", ctx.redisUrl, "--db", ctx.dbPath, "--json"]),
+      run: () => runBee(["worker", "--queue", ctx.queue, "--concurrency", "4", "--drain", "--redis", ctx.redisUrl, "--db", ctx.dbPath, "--json"]),
     },
     {
       // "retry" is the named checkpoint that the poison job was RETRIED before dying — the
@@ -114,7 +114,7 @@ function runBee(argv) {
  * @returns {{ dryRun: true, steps: { name: string, cmd: string }[], discipline: string }}
  */
 export function plan() {
-  const steps = buildSteps({ redisUrl: "", outDir: "<tmp>", dbPath: "<tmp>" }).map((s) => ({ name: s.name, cmd: s.cmd }));
+  const steps = buildSteps({ redisUrl: "", outDir: "<tmp>", dbPath: "<tmp>", queue: ACCEPT_QUEUE }).map((s) => ({ name: s.name, cmd: s.cmd }));
   return {
     dryRun: true,
     steps,
@@ -134,7 +134,9 @@ export async function execute(opts = {}) {
   const outDir = mkdtempSync(join(tmpdir(), "bee-route-scaffold-"));
   const dbDir = mkdtempSync(join(tmpdir(), "bee-route-db-"));
   const dbPath = join(dbDir, "dedup.db");
-  const steps = buildSteps({ redisUrl, outDir, dbPath });
+  // A queue per run: Redis keeps finished jobs, so a reused name would dedupe the whole next run.
+  const queue = `${ACCEPT_QUEUE}-${process.pid}-${Date.now()}`;
+  const steps = buildSteps({ redisUrl, outDir, dbPath, queue });
   /** @type {any[]} */
   const results = [];
   let workerOut;

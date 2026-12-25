@@ -76,7 +76,8 @@ export const TOOLS = [
       const v = ["enqueue"];
       flag(v, "queue", a.queue);
       flag(v, "data", JSON.stringify(a.data ?? {}));
-      flag(v, "id", a.id);
+      // Pass an empty id through, so the CLI refuses it instead of deriving a key.
+      if (a.id !== undefined && a.id !== null) v.push("--id", String(a.id));
       flag(v, "redis", a.redis);
       v.push("--json");
       return v;

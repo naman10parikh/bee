@@ -5,6 +5,8 @@
 // and the verify lines invoke `node bin/bee.js ...` directly — keeping this
 // dependency-free keeps the binary fast and the install footprint to bullmq alone.
 
+import { fail } from "./output.js";
+
 /**
  * Parse `argv` (already sliced past `node bin/bee.js`) into a command + flags.
  * Supports: `--key value`, `--key=value`, `--bool` (no value → true),
@@ -37,7 +39,8 @@ export function parseArgs(argv) {
       continue;
     }
     const next = argv[i + 1];
-    if (next === undefined || next.startsWith("--")) {
+    const takesNoValue = BOOLEAN_FLAGS.has(body) && next !== "true" && next !== "false";
+    if (next === undefined || next.startsWith("--") || takesNoValue) {
       flags[body] = true; // boolean flag
     } else {
       flags[body] = next;
@@ -46,6 +49,10 @@ export function parseArgs(argv) {
   }
   return { command: positionals[0], positionals: positionals.slice(1), flags };
 }
+
+// Flags that are yes/no in every command, so the next word is never their value.
+// (`--redis` is not here: it is yes/no in token-bucket but a URL in enqueue and worker.)
+const BOOLEAN_FLAGS = new Set(["json", "offline", "drain", "help", "version"]);
 
 /**
  * Read a flag as a string, falling back to a default.
@@ -61,7 +68,8 @@ export function str(flags, name, fallback) {
 }
 
 /**
- * Read a flag as an integer, falling back to a default.
+ * Read a flag as an integer, falling back to a default when it is absent. A value
+ * that is not a whole number is an error: parseInt would read "1,000" or "1e5" as 1.
  * @param {Record<string, string|boolean>} flags
  * @param {string} name
  * @param {number} fallback
@@ -70,8 +78,8 @@ export function str(flags, name, fallback) {
 export function int(flags, name, fallback) {
   const v = flags[name];
   if (v === undefined) return fallback;
-  const n = Number.parseInt(String(v), 10);
-  return Number.isNaN(n) ? fallback : n;
+  if (!/^-?\d+$/.test(String(v))) return fail(`--${name} needs a whole number (got: ${v})`);
+  return Number.parseInt(String(v), 10);
 }
 
 /**

@@ -15,7 +15,7 @@
 //
 // Pinned versions are sourced from brain/TOOL-MATRIX.md (verified this wave).
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bullmqFiles } from "./templates/bullmq.js";
 import { inngestFiles } from "./templates/inngest.js";
@@ -44,6 +44,14 @@ export function scaffold(opts) {
     );
   }
   const files = gen();
+  // Never replace a file the caller already has (its own package.json, an edited worker.js).
+  const clash = files.filter((f) => {
+    const target = join(opts.out, f.path);
+    return existsSync(target) && readFileSync(target, "utf8") !== f.content;
+  });
+  if (clash.length > 0) {
+    throw new Error(`${opts.out} already has a different ${clash.map((f) => f.path).join(", ")}; nothing was written. Use an empty --out <dir>.`);
+  }
   mkdirSync(opts.out, { recursive: true });
   /** @type {string[]} */
   const written = [];

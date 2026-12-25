@@ -10,8 +10,10 @@ import { emit, fail } from "../cli/output.js";
  */
 export default async function run({ flags }) {
   const queue = str(flags, "queue");
-  if (!queue) fail("`bee enqueue` requires --queue <name>");
+  if (!queue || flags.queue === true) fail("`bee enqueue` requires --queue <name>");
 
+  // A bare `--data` parses as `true`, which is valid JSON: refuse it, never enqueue it.
+  if (flags.data === true) fail("--data needs a value (the JSON payload)");
   const rawData = str(flags, "data", "{}") ?? "{}";
   /** @type {unknown} */
   let data;
@@ -23,7 +25,8 @@ export default async function run({ flags }) {
 
   // A bare `--id` (e.g. an unset shell variable) parses as `true`. Used as a key it
   // would collapse unrelated jobs into one, so refuse it.
-  if (flags.id === true) fail("--id needs a value (the idempotency key)");
+  // An empty `--id ""` would fall back to the payload hash and do the same.
+  if (flags.id === true || flags.id === "") fail("--id needs a value (the idempotency key)");
   const id = str(flags, "id");
   const json = bool(flags, "json");
 
@@ -38,7 +41,8 @@ export default async function run({ flags }) {
     // match on the code too, not just the message.
     const code = /** @type {{ code?: string }} */ (err)?.code ?? "";
     const msg = (err instanceof Error ? err.message : String(err)) || code || "connection error";
-    const redis = str(flags, "redis") || process.env.REDIS_URL || "redis://localhost:6379";
+    // The URL can hold a password, and stderr ends up in CI logs and MCP replies: hide it.
+    const redis = (str(flags, "redis") || process.env.REDIS_URL || "redis://localhost:6379").replace(/\/\/.*@/, "//***@");
     return fail(
       /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|getaddrinfo|connect/i.test(`${code} ${msg}`)
         ? `cannot reach Redis at ${redis} — is it running? (set REDIS_URL or --redis) [${code || msg}]`

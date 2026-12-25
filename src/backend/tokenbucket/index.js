@@ -102,8 +102,12 @@ export async function takeRedis(o) {
   // signature isn't visible under NodeNext ESM).
   const { Redis } = await import("ioredis");
   const redis = new Redis(o.redisUrl || process.env.REDIS_URL || "redis://localhost:6379", {
-    maxRetriesPerRequest: null,
+    // One-shot, like `bee enqueue`: an unreachable Redis must fail fast, not hang the caller.
+    connectTimeout: 3000,
+    maxRetriesPerRequest: 3,
+    retryStrategy: (times) => (times > 5 ? null : Math.min(times * 100, 500)),
   });
+  redis.on("error", () => {}); // the rejected eval below carries the failure to the caller
   // Atomic token-bucket in Lua: refill by elapsed time, then try to take 1.
   const lua = `
     local key = KEYS[1]

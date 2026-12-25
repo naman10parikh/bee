@@ -25,6 +25,8 @@ export default async function run({ positionals, flags }) {
 
   const json = bool(flags, "json");
   const result = audit(/** @type {string} */ (dir));
+  // Same rule as the path checks above: nothing scanned is not an all-clear.
+  if (result.scanned === 0) fail(`nothing to audit in ${dir}: no readable JS, TS, JSON, Markdown or YAML files`);
 
   emit(json, result, (r) => {
     if (r.findings.length === 0) return `audit: ${r.scanned} files scanned — no pitfalls found ✓`;

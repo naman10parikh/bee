@@ -229,6 +229,12 @@ async function main() {
     for (const s of report.steps) process.stdout.write(`  • ${s.name}: ${s.detail}\n`);
     process.stdout.write(`\nClaude half: ${report.claudeHalf}\n`);
   }
+  // A failed step fails the run, so the scheduled job is never green on a red eval.
+  const failed = report.steps.filter((s) => !s.ok);
+  if (failed.length > 0) {
+    process.stderr.write(`[bee-rsi] failed step(s): ${failed.map((s) => s.name).join(", ")}\n`);
+    process.exitCode = 1;
+  }
 }
 
 if (process.argv[1] && process.argv[1].endsWith("rsi.workflow.js")) {

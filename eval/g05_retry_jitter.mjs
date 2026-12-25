@@ -9,6 +9,7 @@
 // the statistical properties of the pure backoff fns + the audit finding.
 
 import { expDelay, fullJitter, equalJitter, backoffConfig } from "../src/backend/backoff.js";
+import { DETECTORS } from "../src/backend/audit/detectors.js";
 import { auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 /** @type {import("./runner.mjs").GoldenTask} */
@@ -39,6 +40,11 @@ const task = {
 
     // Always capped — an uncapped backoff is not a backoff (O-9).
     const cappedAtCeiling = expDelay(100) === backoffConfig.CAP_MS;
+
+    // A bare-exponential config formatted over several lines must be flagged too.
+    const multiLine = 'queue.add("charge", data, {\n  attempts: 3,\n  backoff: {\n    type: "exponential",\n    delay: 1000,\n  },\n});\n';
+    const multiHits = DETECTORS.find((d) => d.pitfall === "P-X6")?.test(multiLine, "jobs.js") ?? [];
+    if (multiHits.length !== 1 || multiHits[0].line !== 3) return { pass: false, detail: `multi-line bare exponential backoff gave ${JSON.stringify(multiHits)} (must be one P-X6 on line 3)` };
 
     // bee audit flags the broken fixture's bare-exponential (no jitter) as P-X6.
     const broken = await auditDir(BROKEN_FIXTURE);

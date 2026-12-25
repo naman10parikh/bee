@@ -121,7 +121,8 @@ async function handleToolCall(id, params) {
     id,
     result: {
       content: [{ type: "text", text }],
-      structuredContent: res.data,
+      // MCP types this field as an object; `bee brain` returns an array, so that stays in `text`.
+      structuredContent: Array.isArray(res.data) ? undefined : res.data,
     },
   };
 }

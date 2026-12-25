@@ -8,8 +8,14 @@
 // exactly one effect (2 events → 1 effect). A DIFFERENT event → a different key → its
 // own effect. No self-grading: the gate is the effect-count over two identical events.
 
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { REPO_ROOT } from "./_lib.mjs";
 import { connectionOpts, deriveKey } from "../src/backend/queue.js";
 import { openDedupStore } from "../src/db/dedup.js";
+import { findTool } from "../src/backend/mcp/tools.js";
 
 /** @type {import("./runner.mjs").GoldenTask} */
 const task = {
@@ -19,17 +25,48 @@ const task = {
   sids: ["S-2"],
   title: "Key from immutable data — two identical events → exactly one effect (2→1)",
   async run() {
+    // serve.sh must name the Redis host it tried, never the password in REDIS_URL.
+    // A copy of the script with a stub server; port 1 refuses. The npm package ships
+    // eval/ without scripts/.
+    const serveScript = join(REPO_ROOT, "scripts", "serve.sh");
+    if (existsSync(serveScript)) {
+      const root = mkdtempSync(join(tmpdir(), "bee-eval-serve-url-"));
+      for (const d of ["scripts", "eval", "web"]) mkdirSync(join(root, d));
+      copyFileSync(serveScript, join(root, "scripts", "serve.sh"));
+      writeFileSync(join(root, "eval", "eval-result.json"), "{}");
+      writeFileSync(join(root, "web", "server.mjs"), "");
+      const served = spawnSync("bash", [join(root, "scripts", "serve.sh")], {
+        env: { ...process.env, REDIS_URL: "redis://:dummy-pass@127.0.0.1:1" },
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+      rmSync(root, { recursive: true, force: true });
+      if (served.stderr.includes("dummy-pass") || !served.stderr.includes("127.0.0.1:1")) return { pass: false, detail: "serve.sh must print the Redis host and never the REDIS_URL password" };
+    }
+
     // The immutable domain identity of the event (NOT a refactor-fragile derived field).
-    const eventA = { orderId: "ord_1001", customer: "cus_77", amount: 4200 };
-    const eventAClone = { customer: "cus_77", orderId: "ord_1001", amount: 4200 }; // same data, reordered keys
+    const eventA = { orderId: "ord_1001", customer: "cus_77", amount: 4200, ship: { city: "Pune", zip: "411001" } };
+    const eventAClone = { customer: "cus_77", ship: { zip: "411001", city: "Pune" }, orderId: "ord_1001", amount: 4200 }; // same data, reordered keys
     const eventB = { orderId: "ord_1002", customer: "cus_88", amount: 999 };
 
     // deriveKey must produce the SAME key for identical data regardless of insertion
     // order (it hashes a canonicalized payload), so a benign refactor that reorders
     // fields does not break dedup.
-    const kA = deriveKey(undefined, canonical(eventA));
-    const kAClone = deriveKey(undefined, canonical(eventAClone));
-    const kB = deriveKey(undefined, canonical(eventB));
+    const kA = deriveKey(undefined, eventA);
+    const kAClone = deriveKey(undefined, eventAClone);
+    const kB = deriveKey(undefined, eventB);
+
+    // An empty id must be refused, not swapped for a payload key, and the MCP tool must pass it on.
+    let emptyIdRefused = false;
+    try {
+      deriveKey("", eventA);
+    } catch {
+      emptyIdRefused = true;
+    }
+    const mcpArgv = findTool("enqueue")?.argv({ queue: "q", id: "" }) ?? [];
+    if (!emptyIdRefused || !mcpArgv.includes("--id")) {
+      return { pass: false, detail: `empty id refused=${emptyIdRefused}; MCP enqueue passes it on=${mcpArgv.includes("--id")}` };
+    }
 
     const db = openDedupStore(":memory:");
     try {
@@ -42,6 +79,17 @@ const task = {
       const twoToOne = w1 === true && w2 === false; // two identical events → one effect
       const distinctEffect = w3 === true; // a different event gets its own effect
       const total = db.totalEffects(); // exactly 2 (event A once, event B once)
+
+      // A URL without redis:// must be refused, not read as localhost, even for a host named "redis".
+      const bareHostRefused = ["redis.internal:6379", "redis:6379"].every((url) => {
+        try {
+          connectionOpts(url);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      if (!bareHostRefused) return { pass: false, detail: "a REDIS_URL without redis:// was read as localhost" };
 
       // The queue these keys go to must be reachable: an encoded password is decoded, and a
       // bare `%` is kept as written.
@@ -58,18 +106,5 @@ const task = {
     }
   },
 };
-
-/**
- * Canonicalize an object to a stable key order so the derived key is insertion-order
- * independent (a benign refactor reordering fields must not change the key).
- * @param {Record<string, unknown>} obj
- * @returns {Record<string, unknown>}
- */
-function canonical(obj) {
-  /** @type {Record<string, unknown>} */
-  const out = {};
-  for (const k of Object.keys(obj).sort()) out[k] = obj[k];
-  return out;
-}
 
 export default task;

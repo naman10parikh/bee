@@ -24,9 +24,21 @@ const task = {
     const o = r.json;
     if (!o) return { pass: false, detail: "token-bucket produced no JSON" };
 
+    // With Redis down, --redis must fail soon, not hang. No Redis: port 1 refuses.
+    {
+      const { spawnSync } = await import("node:child_process");
+      const { BEE_CLI } = await import("./_lib.mjs");
+      const down = spawnSync(process.execPath, [BEE_CLI, "token-bucket", "--key", "g13-down", "--limit", "60", "--redis", "--redis-url", "redis://127.0.0.1:1", "--json"], { encoding: "utf8", timeout: 15_000 });
+      if (down.status !== 1) return { pass: false, detail: `token-bucket --redis with Redis down: exit ${down.status} (must be 1, not a hang)` };
+    }
+
     const withinLimit = o.withinLimit === true;
     const aggregateCapped = typeof o.accepted === "number" && typeof o.capacity === "number" && o.accepted <= o.capacity;
     const rejectedSome = typeof o.rejected === "number" && o.rejected > 0; // the burst exceeded the limit → excess rejected
+
+    // A limit that is not a plain whole number is refused, not read as 1.
+    const badLimit = await runBee(["token-bucket", "--key", "g13-shared", "--limit", "1,000", "--json"]);
+    const badLimitRefused = badLimit.code === 1 && badLimit.json === undefined;
 
     // Honesty: advertised as a frontier primitive, NEVER "solved".
     const blob = JSON.stringify(o).toLowerCase();
@@ -34,10 +46,10 @@ const task = {
     const namesUnsolved = /unsolved/.test(blob);
     const notClaimedSolved = !/"solved"|: *solved/.test(blob);
 
-    const pass = withinLimit && aggregateCapped && rejectedSome && advertisedFrontier && namesUnsolved && notClaimedSolved;
+    const pass = withinLimit && badLimitRefused && aggregateCapped && rejectedSome && advertisedFrontier && namesUnsolved && notClaimedSolved;
     return {
       pass,
-      detail: `aggregate ≤ limit: withinLimit=${withinLimit}, accepted=${o.accepted}≤capacity=${o.capacity}=${aggregateCapped}, rejected=${o.rejected}>0=${rejectedSome}; advertised frontier=${advertisedFrontier}, names unsolved=${namesUnsolved}, not claimed solved=${notClaimedSolved}`,
+      detail: `--limit 1,000 refused=${badLimitRefused}; aggregate ≤ limit: withinLimit=${withinLimit}, accepted=${o.accepted}≤capacity=${o.capacity}=${aggregateCapped}, rejected=${o.rejected}>0=${rejectedSome}; advertised frontier=${advertisedFrontier}, names unsolved=${namesUnsolved}, not claimed solved=${notClaimedSolved}`,
     };
   },
 };

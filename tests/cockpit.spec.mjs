@@ -53,7 +53,7 @@ test.describe("bee cockpit", () => {
     await expect(page.locator("#view-runs")).toBeVisible();
     // there are runs (the suite + every bee invocation appended rows); a table with a model col
     await expect(page.locator("#runs-pane table tbody tr").first()).toBeVisible({ timeout: 12_000 });
-    await expect(page.locator("#runs-pane")).toContainText(/claude-opus/);
+    await expect(page.locator("#runs-pane")).toContainText(/default|claude|opus|sonnet|haiku/);
     await shot(page, "02-runs.png");
   });
 

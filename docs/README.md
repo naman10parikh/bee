@@ -122,9 +122,26 @@ The loop never commits. The model half that would act on proposals is not built 
 **How do I run its tests or evals?**
 `pnpm test` and `pnpm eval` both run [eval/runner.mjs](../eval/runner.mjs), the 14 golden tasks. They need no Redis.
 They exit 1 if any task fails. `bee eval --level 1`, `2` or `3` runs one level.
+The three level 3 tasks check the output of one command each. They do not watch an agent work.
+The runner keeps no earlier result, so it cannot show that a score went down.
 `pnpm acceptance` checks that a duplicate job makes one effect, that retries use jitter and that a poison job is dead-lettered.
-It also kills a worker mid-run and races two workers on one key. The duplicate, kill and race checks run three times by default.
+It also kills a worker and starts two workers on one queue. The duplicate, kill and race checks run three times by default.
+Two limits: the kill comes after a fixed 450 ms, and nothing checks that the job was running at that moment.
+The race check adds one job ID twice, and BullMQ keeps one job, so the two workers do not compete for the key.
+Golden task G1 tests the ledger's unique constraint directly, with two claims in a row.
 `pnpm exec playwright test` runs the cockpit tests in [tests/](../tests/), and uses Redis when one is reachable.
+
+**How do I check a change to AGENTS.md or CLAUDE.md?**
+No test does this yet, so do it by hand, before and after the change. Run the same task a few times:
+
+```bash
+claude -p "Audit eval/fixtures/broken-jobs with bee. List every finding by ID." \
+  --allowedTools "Bash(node bin/bee.js:*)" --output-format stream-json --verbose
+node bin/bee.js audit eval/fixtures/broken-jobs --json
+```
+
+The agent passes if its log shows a call to `bee audit` and its answer names every ID in `byPitfall` from the second command.
+Add `--model haiku` to see whether a smaller model passes too. The first command calls a model, so it uses your plan or API credit.
 
 **What does it not do?**
 The worker runs none of your job code. Its effect is the row it claims in the ledger, which proves the pattern.

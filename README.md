@@ -131,11 +131,11 @@ The second `enqueue` prints `"deduped":true`, and the worker reports `"processed
   instead of retrying.
 - **The core path.** `enqueue` and `worker` run on BullMQ and Redis, with BullMQ pinned exactly to 5.78.1, the
   release that fixes a stall loop. The worker retries with jittered backoff, caps the attempts, and moves a
-  poison job to a dead-letter queue you can redrive. A local SQLite ledger holds the dedupe keys and an audit row
+  poison job to a dead-letter queue (no redrive command yet). A local SQLite ledger holds the dedupe keys and an audit row
   for each job.
 - **The knowledge.** `brain/` holds 28 opinions, the known pitfalls and 20 battle-tested scenarios, each with an
-  ID. `bee brain` ranks them with BM25, `bee explain` prints one by ID, and `bee audit` finds the pitfalls in
-  real code.
+  ID. `bee brain` ranks them with BM25, `bee explain` prints one by ID, and `bee audit` runs 11 static checks
+  on real code. Zero findings is not proof of safety.
 - **The other commands.** `scaffold` writes a jobs layer from a reference baseline (BullMQ by default, with
   Inngest, QStash and Temporal templates). `wire-webhook` writes the verify, dedupe, 202 and process-later path
   for Stripe, Shopify or Svix. `check` compares the pins with the npm registry. `token-bucket` simulates one rate

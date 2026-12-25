@@ -110,7 +110,7 @@ export const TOOLS = [
   {
     name: "audit_jobs",
     description:
-      "Run the 30+ pitfall audit (brain/KNOWN-PITFALLS.md) over a jobs layer dir: at-least-once-as-exactly-once (P-X1), dedup-TTL<retry-window (P-X5), bare-exponential (P-X6), inline webhook (P-X7), side-effect-outside-step (P-I1), floating ^5 (P-B1), etc. Emits findings keyed by P-ID. Maps to `bee audit`.",
+      "Run 11 static checks over a jobs layer dir (zero findings is not proof of safety; brain/KNOWN-PITFALLS.md lists the other pitfalls): at-least-once-as-exactly-once (P-X1), dedup-TTL<retry-window (P-X5), bare-exponential (P-X6), inline webhook (P-X7), side-effect-outside-step (P-I1), floating ^5 (P-B1), etc. Emits findings keyed by P-ID. Maps to `bee audit`.",
     inputSchema: OBJ(
       { dir: { type: "string", description: "directory of the jobs layer to audit" } },
       ["dir"],

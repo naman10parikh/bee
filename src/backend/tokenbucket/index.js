@@ -13,40 +13,37 @@
 //   - in-process sim (default, $0)  : proves the algorithm under a burst of N workers
 //   - Redis shared bucket (--redis) : the real cross-PROCESS primitive (atomic via Lua)
 
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
+const MINUTE_MS = 60_000;
+
 /**
- * The token-bucket math (pure): given a per-minute limit, refill rate is limit/60 per
- * second. `take(now)` returns true if a token was available (consumed) else false.
+ * The token-bucket math (pure): each token comes back one minute after it was taken, so no 60 seconds
+ * hold more than `limit` calls. A steady refill would let a full bucket grant almost twice the limit in
+ * its first minute. `take(now)` returns true if a token was available (consumed) else false.
  */
 export class TokenBucket {
   /**
-   * @param {{ limitPerMin: number, capacity?: number, now?: number }} o
+   * @param {{ limitPerMin: number, capacity?: number }} o
    */
   constructor(o) {
     this.limitPerMin = o.limitPerMin;
-    this.refillPerSec = o.limitPerMin / 60;
     this.capacity = o.capacity ?? o.limitPerMin; // burst capacity = the per-min limit
-    this.tokens = this.capacity;
-    this.last = o.now ?? Date.now();
+    /** @type {number[]} */
+    this.takenAt = []; // when each token that is still out was taken
   }
 
   /**
-   * Try to consume one token at time `now` (ms). Refills based on elapsed time.
+   * Try to consume one token at time `now` (ms).
    * @param {number} [now]
    * @returns {boolean}
    */
   take(now = Date.now()) {
-    const elapsedSec = (now - this.last) / 1000;
-    if (elapsedSec > 0) {
-      this.tokens = Math.min(this.capacity, this.tokens + elapsedSec * this.refillPerSec);
-      this.last = now;
-    }
-    if (this.tokens >= 1) {
-      this.tokens -= 1;
-      return true;
-    }
-    return false;
+    while (this.takenAt.length > 0 && this.takenAt[0] <= now - MINUTE_MS) this.takenAt.shift();
+    if (this.takenAt.length >= this.capacity) return false;
+    this.takenAt.push(now);
+    return true;
   }
 }
 
@@ -67,7 +64,7 @@ export function simulate(o) {
   // All workers attempt at t=0 (the synchronized burst — the worst case for a shared
   // limiter). The bucket's burst capacity = the per-minute limit, so at most `limit`
   // succeed in an instantaneous burst; the rest are correctly rejected (→ Equal-Jitter
-  // retry). Over a 1s window, refill adds ~limit/60 more.
+  // retry).
   const t0 = Date.now();
   for (let attempt = 0; attempt < attemptsPerWorker; attempt += 1) {
     for (let w = 0; w < o.workers; w += 1) {
@@ -97,38 +94,28 @@ export function simulate(o) {
  * @returns {Promise<{ granted: boolean, key: string, backend: "redis" }>}
  */
 export async function takeRedis(o) {
-  // Lazy-import ioredis only when the Redis path is used. Use the named `Redis`
+  // Lazy-import only when the Redis path is used. Use the named `Redis`
   // export (a class tsc recognizes as constructable; the default export's construct
   // signature isn't visible under NodeNext ESM).
   const { Redis } = await import("ioredis");
-  const redis = new Redis(o.redisUrl || process.env.REDIS_URL || "redis://localhost:6379", {
-    // One-shot, like `bee enqueue`: an unreachable Redis must fail fast, not hang the caller.
-    connectTimeout: 3000,
-    maxRetriesPerRequest: 3,
-    retryStrategy: (times) => (times > 5 ? null : Math.min(times * 100, 500)),
-  });
+  const { connectionOpts } = await import("../queue.js");
+  // One-shot, like `bee enqueue`: an unreachable Redis must fail fast, not hang the caller.
+  const redis = new Redis(connectionOpts(o.redisUrl, { oneShot: true }).connection);
   redis.on("error", () => {}); // the rejected eval below carries the failure to the caller
-  // Atomic token-bucket in Lua: refill by elapsed time, then try to take 1.
+  // Atomic token-bucket in Lua: put back the tokens taken a minute ago, then try to take 1. The clock is
+  // the one of Redis, because the workers' own clocks may differ.
   const lua = `
     local key = KEYS[1]
-    local limitPerMin = tonumber(ARGV[1])
-    local now = tonumber(ARGV[2])
-    local refillPerSec = limitPerMin / 60.0
-    local cap = limitPerMin
-    local data = redis.call('HMGET', key, 'tokens', 'ts')
-    local tokens = tonumber(data[1])
-    local ts = tonumber(data[2])
-    if tokens == nil then tokens = cap; ts = now end
-    local elapsed = (now - ts) / 1000.0
-    if elapsed > 0 then tokens = math.min(cap, tokens + elapsed * refillPerSec); ts = now end
-    local granted = 0
-    if tokens >= 1 then tokens = tokens - 1; granted = 1 end
-    redis.call('HMSET', key, 'tokens', tokens, 'ts', ts)
-    redis.call('PEXPIRE', key, 120000)
-    return granted
+    local time = redis.call('TIME')
+    local now = time[1] * 1000 + math.floor(time[2] / 1000)
+    redis.call('ZREMRANGEBYSCORE', key, '-inf', now - ${MINUTE_MS})
+    if redis.call('ZCARD', key) >= tonumber(ARGV[1]) then return 0 end
+    redis.call('ZADD', key, now, ARGV[2])
+    redis.call('PEXPIRE', key, ${MINUTE_MS})
+    return 1
   `;
   try {
-    const granted = await redis.eval(lua, 1, `tb:${o.key}`, String(o.limitPerMin), String(Date.now()));
+    const granted = await redis.eval(lua, 1, `tb:${o.key}:taken`, String(o.limitPerMin), randomUUID());
     return { granted: granted === 1, key: o.key, backend: "redis" };
   } finally {
     redis.disconnect();

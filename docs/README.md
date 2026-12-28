@@ -124,7 +124,7 @@ The loop never commits. The model half that would act on proposals is not built 
 They exit 1 if any task fails. `bee eval --level 1`, `2` or `3` runs one level.
 The three level 3 tasks check the output of one command each. They do not watch an agent work.
 The runner keeps no earlier result, so it cannot show that a score went down.
-`pnpm acceptance` checks that a duplicate job makes one effect, that retries use jitter and that a poison job is dead-lettered.
+`pnpm acceptance` checks that a duplicate job makes one effect, that retries use jitter, that a poison job is dead-lettered and that the shared token bucket keeps to its limit.
 It also kills a worker and starts two workers on one queue. The duplicate, kill and race checks run three times by default.
 Two limits: the kill comes after a fixed 450 ms, and nothing checks that the job was running at that moment.
 The race check adds one job ID twice, and BullMQ keeps one job, so the two workers do not compete for the key.

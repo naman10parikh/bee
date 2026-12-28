@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UnrecoverableError } from "bullmq";
 import { startWorker } from "../src/backend/queue.js";
+import { pinRule } from "./generated_inputs.mjs";
 import { BEE_CLI, REPO_ROOT, runBee, scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 const FLOOR = "5.78.1"; // the S-1 stall-loop fix floor
@@ -79,6 +80,10 @@ const task = {
     // 3) the broken fixture's `^5.76.8` IS flagged P-B3 (below the floor).
     const broken = await auditDir(BROKEN_FIXTURE);
     const brokenFlagged = (broken?.findings ?? []).some((/** @type {any} */ f) => f.pitfall === "P-B3");
+
+    //    P-B1 on generated versions: every way to write a version that is not one exact version.
+    const unpinned = await pinRule();
+    if (unpinned) return { pass: false, detail: unpinned };
 
     // 4) a job that stalled past the cap fails on attempt 1 of 3, and must still dead-letter.
     //    No Redis: port 1 refuses, and we hand the worker the event BullMQ would emit.

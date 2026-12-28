@@ -131,8 +131,9 @@ async function handleToolCall(id, params) {
 /**
  * Dispatch one parsed JSON-RPC request.
  * @param {{ id?: string|number|null, method?: string, params?: any }} req
+ * @param {string} line - the request as it came in
  */
-async function dispatch(req) {
+async function dispatch(req, line) {
   const { id, method, params } = req;
 
   // Notifications (no id) — acknowledge silently per the spec.
@@ -160,6 +161,16 @@ async function dispatch(req) {
       return;
 
     case "tools/call":
+      // The parse above already rounded a long number, so `bee enqueue` cannot see it: check the text itself.
+      if (params?.name === "enqueue") {
+        const { parseData } = await import("../commands/enqueue.js");
+        try {
+          parseData(line);
+        } catch (err) {
+          send(rpcError(id, -32602, err instanceof Error ? err.message : String(err)));
+          return;
+        }
+      }
       send(await handleToolCall(id, params));
       return;
 
@@ -201,7 +212,7 @@ function handleLine(line) {
     return;
   }
   // Don't let one bad request kill the server.
-  dispatch(req).catch((e) => {
+  dispatch(req, trimmed).catch((e) => {
     process.stderr.write(`[bee-mcp] dispatch error: ${e?.stack || e}\n`);
     if (req && req.id != null) send(rpcError(req.id, -32603, String(e?.message || e)));
   });

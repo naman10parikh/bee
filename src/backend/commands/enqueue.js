@@ -5,19 +5,25 @@ import { enqueue } from "../queue.js";
 import { str, bool } from "../cli/args.js";
 import { emit, fail } from "../cli/output.js";
 
+/** The digits that carry the value of a JSON number, without its sign, point, outer zeros and exponent. @param {string} text */
+const digits = (text) => text.replace(/e.*/i, "").replace(/[-.]/g, "").replace(/^0+|0+$/g, "");
+
 /**
- * Read the `--data` JSON. A JSON number keeps whole numbers only up to 2^53: a 19-digit post id comes
- * out rounded, so the job would carry another id and two ids would share one key. Refuse such a number.
+ * Read the `--data` JSON. A JSON number keeps whole numbers only up to 2^53, and a fraction only to about
+ * 15 digits: a 19-digit post id comes out rounded, so the job would carry another id and two ids would
+ * share one key. Refuse such a number.
  * @param {string} raw
  * @returns {unknown}
  */
 export function parseData(raw) {
-  return JSON.parse(raw, (_, v) => {
-    if (typeof v === "number" && !Number.isSafeInteger(Math.trunc(v))) {
-      throw new RangeError(`--data holds a number too large to keep exactly (read as ${v}); send it as a string`);
+  /** @param {string} _ @param {unknown} v @param {{ source: string }} context - `source` is the number as written */
+  const exact = (_, v, context) => {
+    if (typeof v === "number" && (!Number.isSafeInteger(Math.trunc(v)) || digits(context.source) !== digits(String(v)))) {
+      throw new RangeError(`the job data holds a number with too many digits to keep exactly (read as ${v}); send it as a string`);
     }
     return v;
-  });
+  };
+  return JSON.parse(raw, /** @type {any} */ (exact));
 }
 
 /**

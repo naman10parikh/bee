@@ -1,10 +1,12 @@
-// Three rules that must hold for any input, each checked on seeded random inputs. G3 and G4 call
+// Rules that must hold for any input, each checked on seeded random inputs. G3 and G4 call
 // them, so `pnpm test` runs them. A rule returns "" when it held, or the shortest input that broke it.
 // HERMETIC: no Redis, no network, and the same inputs on every run.
 
 import { receiveWebhook, signWebhook } from "./_lib.mjs";
 import { parseData } from "../src/backend/commands/enqueue.js";
 import { connectionOpts, deriveKey } from "../src/backend/queue.js";
+import { DETECTORS } from "../src/backend/audit/detectors.js";
+import { TokenBucket } from "../src/backend/tokenbucket/index.js";
 
 export const RUNS = 1500; // inputs for each rule
 let seed = 0;
@@ -48,7 +50,7 @@ const value = () =>
   pick([
     () => pick(["true", "false", "null", "0", "1e400", "NaN"]),
     () => `[${value()},${value()}]`,
-    () => `${pick(["", "-"])}${int(1e6)}.${int(10)}${1 + int(9)}`,
+    () => `${pick(["", "-"])}${int(1e6)}.${Array.from({ length: 1 + int(20) }, () => int(10)).join("")}${1 + int(9)}`,
     () => JSON.stringify(text()),
     () => pick(["", "-"]) + (1 + int(9)) + Array.from({ length: int(23) }, () => int(10)).join(""),
   ])();
@@ -75,7 +77,7 @@ export const keyRule = () =>
     const [key, keyReversed] = keysOf(raw);
     if (key !== keyReversed) return `the order of the fields changed the key of ${raw}`;
     if (key !== "refused" && key === keysOf(other)[0]) return `two different payloads share one key: ${raw} and ${other}`;
-    const mayRefuse = /1e400|NaN/.test(raw) || (raw.match(/\d{16,}/g) ?? []).some((digits) => BigInt(digits) >= 2n ** 53n);
+    const mayRefuse = /1e400|NaN/.test(raw) || (raw.match(/\d{16,}/g) ?? []).some((digits) => BigInt(digits) >= 2n ** 53n) || (raw.match(/\d+\.\d+/g) ?? []).some((n) => n.length > 16);
     return key === "refused" && !mayRefuse ? `a payload that JSON can keep was refused: ${raw}` : "";
   });
 
@@ -98,7 +100,7 @@ export const redisUrlRule = () =>
 /** RULE 3: a webhook is queued only when it is signed with the secret over the exact bytes; any other request is refused, without a crash. */
 export const webhookRule = () =>
   shortestFault(async () => {
-    const [provider, secret] = [pick(/** @type {("stripe" | "shopify")[]} */ (["stripe", "shopify"])), pick(["", "whsec_1", "whsec_1"])];
+    const [provider, secret] = [pick(/** @type {("stripe" | "shopify" | "svix")[]} */ (["stripe", "shopify", "svix"])), pick(["", "whsec_1", "whsec_1"])];
     const bytes = Buffer.from(JSON.stringify({ id: "evt_1", note: text() }));
     // What a web server can hand over: the bytes, or something else when no raw body parser ran.
     const body = pick(/** @type {any[]} */ ([bytes, bytes, bytes, String(bytes), Buffer.concat([bytes, bytes]), undefined, null, {}, [], 7, JSON.parse(String(bytes))]));
@@ -106,6 +108,47 @@ export const webhookRule = () =>
     const signature = pick([right, right, right, signWebhook(provider, "", bytes), signWebhook(provider, "other", bytes), right.slice(0, int(right.length)), text(), undefined]);
     const genuine = secret !== "" && signature === right && String(body) === String(bytes);
     const { answer, queued } = await receiveWebhook(provider, secret, body, signature);
-    const fine = genuine ? answer === "202" && queued.join() === "evt_1" : /^[45]\d\d$/.test(answer) && queued.length === 0;
+    const fine = genuine ? answer === "202" && queued.join() === "evt_1" : /^([45]\d\d|no start)$/.test(answer) && queued.length === 0;
     return fine ? "" : `${provider} handler, secret ${secret ? "set" : "not set"}, signature ${signature}, body ${Buffer.isBuffer(body) ? body : JSON.stringify(body)}: answered ${answer}, queued ${queued.length}`;
+  });
+
+/** RULE 4: a genuine webhook event gets a job of its own. One with no usable id is refused, so the provider sends it again. */
+export const ownJobRule = () =>
+  shortestFault(async () => {
+    const provider = pick(/** @type {("stripe" | "shopify" | "svix")[]} */ (["stripe", "shopify", "svix"]));
+    const id = pick([undefined, "", `evt_${int(1e6)}`, `${int(1e6)}-${int(1e6)}`]);
+    const bytes = Buffer.from(JSON.stringify({ id, note: text() }));
+    const { answer, queued } = await receiveWebhook(provider, "whsec_1", bytes, signWebhook(provider, "whsec_1", bytes, id), id ?? "");
+    const fine = id ? answer === "202" && queued.join() === id : /^4\d\d$/.test(answer) && queued.length === 0;
+    return fine ? "" : `${provider} event with the id ${JSON.stringify(id)}: answered ${answer}, queued as ${JSON.stringify(queued)}`;
+  });
+
+/** RULE 5: `bee audit` reports a queue library (P-B1) exactly when its version is not one exact version. */
+export const pinRule = () =>
+  shortestFault(() => {
+    const lib = pick(["bullmq", "inngest", "svix", "@upstash/qstash", "@temporalio/worker"]);
+    const [major, exact] = [String(1 + int(9)), `${1 + int(9)}.${int(90)}.${int(20)}${pick(["", "", "-beta.1"])}`];
+    const floating = pick([`^${exact}`, `~${exact}`, `>=${exact}`, `>${exact} <99`, major, `${major}.x`, `${major}.2`, "*", "", "latest", "next", `${exact} || ^${major}`, `${exact} - 99`, `npm:${lib}@^${exact}`]);
+    const fixed = pick([exact, `=${exact}`, `v${exact}`, `npm:${lib}@${exact}`, "workspace:*", "file:../queue", "github:me/queue#v1", `npx ${lib}-cli dev`]); // the last is a script with that name
+    const isFixed = int(2) === 1;
+    const line = `    ${JSON.stringify(lib)}: ${JSON.stringify(isFixed ? fixed : floating)}`;
+    const hits = DETECTORS.find((d) => d.pitfall === "P-B1")?.test(`{\n  "dependencies": {\n${line}\n  }\n}`, "package.json") ?? [];
+    return hits.length === (isFixed ? 0 : 1) ? "" : `${line.trim()} was ${hits.length ? "reported" : "passed"}`;
+  });
+
+/** RULE 6: whatever the calls look like, the shared bucket never grants more than the limit in any 60 seconds. */
+export const bucketRule = () =>
+  shortestFault(() => {
+    const limit = 1 + int(20);
+    const bucket = new TokenBucket({ limitPerMin: limit });
+    /** @type {number[]} */
+    const granted = [];
+    let now = 0;
+    for (let i = 0; i < 100; i += 1) {
+      now += pick([0, 0, int(500), int(5_000), int(70_000)]);
+      const open = granted.filter((t) => t > now - 60_000).length < limit;
+      if (bucket.take(now) !== open) return `limit ${limit}: a call at ${now} ms was ${open ? "denied with room left" : "granted past the limit"}, after ${granted.slice(-limit).join()}`;
+      if (open) granted.push(now);
+    }
+    return "";
   });

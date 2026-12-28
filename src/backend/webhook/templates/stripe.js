@@ -38,6 +38,9 @@ export async function stripeWebhook(req, res) {
     return res.status(400).send("invalid signature");
   }
 
+  // With no id every event would share one job, and all but the first would be lost.
+  if (!event.id) return res.status(400).send("event id needed");
+
   // Dedup on the provider's stable event ID (distinguishes a retry from a new event,
   // O-6). Size the dedup TTL to Stripe's LONGEST retry horizon (≥3 days, O-8/P-X5) —
   // a day-2 retry must look like a duplicate, not a new event.

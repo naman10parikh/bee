@@ -10,6 +10,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shopifyFiles } from "../src/backend/webhook/templates/shopify.js";
 import { stripeFiles } from "../src/backend/webhook/templates/stripe.js";
+import { svixFiles } from "../src/backend/webhook/templates/svix.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = join(__dirname, "..");
@@ -72,27 +73,30 @@ export async function auditDir(dir) {
 }
 
 /**
- * Sign a webhook body the way the provider does. Stripe signs "<time>.<body>".
- * @param {"stripe"|"shopify"} provider
+ * Sign a webhook body the way the provider does. Stripe signs "<time>.<body>", Svix "<event id>.<time>.<body>".
+ * @param {"stripe"|"shopify"|"svix"} provider
  * @param {string} secret
  * @param {string|Buffer} body
+ * @param {string} [eventId]
  * @returns {string} the value of the signature header
  */
-export function signWebhook(provider, secret, body) {
+export function signWebhook(provider, secret, body, eventId = "evt_1") {
   const hmac = crypto.createHmac("sha256", secret);
+  if (provider === "svix") return `v1,${hmac.update(`${eventId}.1.${body}`).digest("base64")}`;
   return provider === "stripe" ? `t=1,v1=${hmac.update(`1.${body}`).digest("hex")}` : hmac.update(body).digest("base64");
 }
 
 /**
  * Give one request to the webhook handler that bee generates, with a stand-in for the queue. The stripe
- * package is not a dependency here, so a stand-in checks the signature the way Stripe documents it.
- * @param {"stripe"|"shopify"} provider
+ * and svix packages are not dependencies here, so stand-ins check the signature the way both document it.
+ * @param {"stripe"|"shopify"|"svix"} provider
  * @param {string} secret - the provider's webhook secret, "" when the variable is not set
  * @param {any} body - req.body, as the web server hands it over
  * @param {string} [signature]
+ * @param {string} [eventId] - the event id header; Stripe has its id in the body
  * @returns {Promise<{ answer: string, queued: string[] }>} the status it sent, or the crash; and the job ids it queued
  */
-export async function receiveWebhook(provider, secret, body, signature) {
+export async function receiveWebhook(provider, secret, body, signature, eventId = "evt_1") {
   /** @type {string[]} */
   const queued = [];
   let answer = "nothing";
@@ -111,10 +115,36 @@ export async function receiveWebhook(provider, secret, body, signature) {
       },
     };
   };
-  const [handlerFile] = provider === "stripe" ? stripeFiles() : shopifyFiles();
+  const Webhook = class {
+    /** @param {string} key */
+    constructor(key) {
+      if (!key) throw new Error("no secret");
+      this.key = key;
+    }
+    /** @param {any} raw @param {Record<string, string|undefined>} sent */
+    verify(raw, sent) {
+      if (!sent["svix-id"] || !sent["svix-timestamp"] || !sent["svix-signature"]) throw new Error("missing headers");
+      if (typeof raw !== "string" && !Buffer.isBuffer(raw)) throw new Error("raw body needed");
+      if (sent["svix-signature"] !== signWebhook("svix", this.key, raw, sent["svix-id"])) throw new Error("no matching signature");
+      return JSON.parse(String(raw));
+    }
+  };
+  const [handlerFile] = { stripe: stripeFiles, shopify: shopifyFiles, svix: svixFiles }[provider]();
   const source = handlerFile.content.replace(/^import .*$/gm, "").replace("export ", "").replace(/process\.env\.\w+_WEBHOOK_SECRET/, "envSecret");
-  const handler = new Function("crypto", "Queue", "Stripe", "envSecret", `${source}\nreturn ${provider}Webhook;`)(crypto, Queue, Stripe, secret);
-  const headers = { "stripe-signature": signature, "x-shopify-hmac-sha256": signature, "x-shopify-webhook-id": "evt_1" };
+  let handler;
+  try {
+    handler = new Function("crypto", "Queue", "Stripe", "Webhook", "envSecret", `${source}\nreturn ${provider}Webhook;`)(crypto, Queue, Stripe, Webhook, secret);
+  } catch {
+    return { answer: "no start", queued }; // the server stops before it takes a request
+  }
+  const headers = {
+    "stripe-signature": signature,
+    "x-shopify-hmac-sha256": signature,
+    "x-shopify-webhook-id": eventId,
+    "svix-signature": signature,
+    "svix-timestamp": "1",
+    "svix-id": eventId,
+  };
   const res = { status: (/** @type {number} */ code) => ({ send: () => (answer = String(code)) }) };
   try {
     await handler({ headers, body }, res);

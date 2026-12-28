@@ -49,16 +49,20 @@ export function connectionOpts(redisUrl, opts = {}) {
   if (!u.hostname && !/^rediss?:\/\//.test(u.href)) {
     throw new Error("the Redis URL must start with redis:// (for example redis://host:6379)");
   }
+  // The login as written: in its own copy `URL` escapes characters such as "=".
+  const login = /\/\/([^/?#]*)@/.exec(url)?.[1] ?? "";
+  const colon = login.indexOf(":");
   /** @type {Record<string, unknown>} */
   const connection = {
-    host: u.hostname,
+    // A URL puts an IPv6 host in brackets; a socket needs it without them.
+    host: u.hostname.replace(/^\[|\]$/g, ""),
     port: Number(u.port || 6379),
     // P-B10 — connection loss is retryable, not a job failure.
     maxRetriesPerRequest: null,
-    ...(u.password ? { password: decodePassword(u.password) } : {}),
+    ...(u.password ? { password: decodePassword(u.password, login.slice(colon + 1)) } : {}),
     // A username only counts with a password: Redis has no login by name alone.
-    ...(u.username && u.password ? { username: decodePassword(u.username) } : {}),
-    ...(/^\/\d+$/.test(u.pathname) ? { db: Number(u.pathname.slice(1)) } : {}),
+    ...(u.username && u.password ? { username: decodePassword(u.username, login.slice(0, colon)) } : {}),
+    ...(/^\/\d+\/?$/.test(u.pathname) ? { db: Number.parseInt(u.pathname.slice(1), 10) } : {}),
     ...(u.protocol === "rediss:" ? { tls: {} } : {}),
   };
   if (opts.oneShot) {
@@ -75,15 +79,25 @@ export function connectionOpts(redisUrl, opts = {}) {
 /**
  * `URL` keeps a password percent-encoded; Redis needs the real one. A password with a
  * bare `%` is not valid encoding, so it is used as written.
- * @param {string} password
+ * @param {string} encoded - the copy in `URL`
+ * @param {string} written - the same text as it stands in the URL
  * @returns {string}
  */
-function decodePassword(password) {
+function decodePassword(encoded, written) {
   try {
-    return decodeURIComponent(password);
+    return decodeURIComponent(encoded);
   } catch {
-    return password;
+    return written;
   }
+}
+
+/**
+ * Print a queue error as one line. With no listener BullMQ prints the whole error object, and the one
+ * for a refused login holds the password.
+ * @param {Error & { code?: string }} err
+ */
+function logQueueError(err) {
+  process.stderr.write(`[bee] queue error: ${err.message || err.code}\n`);
 }
 
 /**
@@ -153,6 +167,7 @@ export function startWorker(opts) {
   const conn = connectionOpts(opts.redisUrl);
   const dedup = openDedupStore(opts.dbPath);
   const dlqQueue = new Queue(opts.queue + DLQ_SUFFIX, conn);
+  dlqQueue.on("error", logQueueError);
 
   const stats = { processed: 0, deduped: 0, failed: 0, deadLettered: 0 };
 
@@ -192,6 +207,8 @@ export function startWorker(opts) {
       },
     },
   );
+
+  worker.on("error", logQueueError);
 
   // O-10 / S-1: when a job exhausts its attempts, move it to the redrive-able DLQ
   // (BullMQ leaves it in `failed`; bee adds the explicit DLQ record + redrive UX).
@@ -264,12 +281,13 @@ export class WorkerHandle {
    * Wait until the source queue has drained (no waiting/active/delayed jobs) OR a
    * timeout elapses. Used by the acceptance test + CLI one-shot runs.
    * @param {{ timeoutMs?: number, idleMs?: number }} [o]
-   * @returns {Promise<boolean>} true = drained; false = timed out with jobs left (or before any look)
+   * @returns {Promise<boolean>} true = drained; false = timed out with jobs left
    */
   async drain(o = {}) {
     const timeoutMs = o.timeoutMs ?? 15_000;
     const idleMs = o.idleMs ?? 600;
     const q = new Queue(this.queueName, this.conn);
+    q.on("error", logQueueError);
     const start = Date.now();
     /** @type {NodeJS.Timeout|undefined} */
     let timer;
@@ -280,8 +298,9 @@ export class WorkerHandle {
     });
     try {
       let idleSince = 0;
-      // poll the queue counts (the only state that matters for "drained")
-      while (Date.now() - start < timeoutMs) {
+      // Poll the queue counts (the only state that matters for "drained"), at least once: only a look
+      // can hit the deadline above, so with a timeout of 0 and Redis down the caller would wait forever.
+      do {
         // A paused queue keeps its waiting jobs under "paused"; jobs with a priority sit in "prioritized".
         const counts = await Promise.race([q.getJobCounts("waiting", "paused", "prioritized", "active", "delayed"), deadline]);
         const pending = Object.values(counts).reduce((sum, n) => sum + n, 0);
@@ -292,7 +311,7 @@ export class WorkerHandle {
           idleSince = 0;
         }
         await sleep(120);
-      }
+      } while (Date.now() - start < timeoutMs);
       return idleSince !== 0; // timed out: drained only if the last look found it empty
     } finally {
       await Promise.race([q.close(), deadline]);

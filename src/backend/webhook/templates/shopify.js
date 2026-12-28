@@ -24,6 +24,9 @@ export async function shopifyWebhook(req, res) {
 
   // No secret set: reject everything. Anyone can sign with an empty key.
   if (!secret) return res.status(500).send("webhook secret not set");
+  // Another content type or an empty request leaves no raw bytes here. Refuse it: the HMAC below
+  // would throw, and an unhandled throw stops the server.
+  if (typeof rawBody !== "string" && !Buffer.isBuffer(rawBody)) return res.status(400).send("raw body needed");
 
   // Verify the signature on the RAW bytes, timing-safe. Parsing JSON first would
   // break verification AND is a security hole (O-5).

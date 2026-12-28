@@ -18,7 +18,7 @@ import { emit, fail } from "../cli/output.js";
 export default async function run({ flags }) {
   const key = str(flags, "key");
   const limit = int(flags, "limit", 0);
-  if (!key) fail("`bee token-bucket` requires --key <provider-key>");
+  if (!key || flags.key === true) fail("`bee token-bucket` requires --key <provider-key>");
   if (limit <= 0) fail("`bee token-bucket` requires --limit <rpm> (a positive integer)");
 
   const json = bool(flags, "json");

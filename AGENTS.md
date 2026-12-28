@@ -61,7 +61,7 @@ seven run without it (`check_versions` calls `npm view` unless it is offline).
   dedupe code, also run `pnpm acceptance` (needs Redis). If it touches `web/`, also run
   `pnpm exec playwright test` (first time: `pnpm exec playwright install chromium`). Use a local, throwaway
   Redis for both: they write test queues to `REDIS_URL`, and the Playwright setup deletes its `bull:route-accept*` keys.
-- **No test covers the MCP server.** If you change `src/backend/mcp/`, call a tool from the repository root. The
+- **G3 tests how the MCP server reads requests. No test covers its tools.** If you change `src/backend/mcp/`, call a tool from the repository root. The
   reply must hold `structuredContent.findings` and no `isError`:
   `printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"audit_jobs","arguments":{"dir":"eval/fixtures/broken-jobs"}}}' | node src/backend/mcp/server.js`
 - **MCP config:** the root `.mcp.json` starts bee's own server from GitHub, plus context7. `.mcp.dev.json`
@@ -79,6 +79,7 @@ seven run without it (`check_versions` calls `npm view` unless it is offline).
   current directory. The same `--id` on two queues applies the first job and counts the second as `deduped`. Put
   the queue name in the key (`charges-order-42`) or pass a separate `--db` for each queue.
 - **Do not use a plain integer or a `:` in `--id`.** BullMQ rejects them as job IDs.
+- **Send a long number in `--data` as a string.** JSON rounds whole numbers past 2^53, so `enqueue` refuses them.
 - **`enqueue` and `worker` read the host, port, username, password and database number from `REDIS_URL`.** A
   `rediss://` URL connects with TLS. A username with no password is ignored.
 - **`bee worker --drain` stops after 15 seconds**. If jobs are left, it exits 1 with `drained: false`. Raise it with

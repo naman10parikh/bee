@@ -8,11 +8,15 @@
 // exactly one effect (2 events → 1 effect). A DIFFERENT event → a different key → its
 // own effect. No self-grading: the gate is the effect-count over two identical events.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { REPO_ROOT } from "./_lib.mjs";
+import { BEE_CLI, REPO_ROOT } from "./_lib.mjs";
+import { RUNS, keyRule, redisUrlRule } from "./generated_inputs.mjs";
+import { parseData } from "../src/backend/commands/enqueue.js";
 import { connectionOpts, deriveKey } from "../src/backend/queue.js";
 import { openDedupStore } from "../src/db/dedup.js";
 import { findTool } from "../src/backend/mcp/tools.js";
@@ -44,6 +48,21 @@ const task = {
       if (served.stderr.includes("dummy-pass") || !served.stderr.includes("127.0.0.1:1")) return { pass: false, detail: "serve.sh must print the Redis host and never the REDIS_URL password" };
     }
 
+    // Nor may `bee worker` print it when Redis refuses the login, because the raw error holds it. And a
+    // drain with no timeout left must still end. A stand-in for Redis refuses every command.
+    {
+      const refusing = createServer((socket) => socket.on("error", () => {}).on("data", () => socket.write("-WRONGPASS invalid username-password pair\r\n"))).listen(0, "127.0.0.1");
+      await once(refusing, "listening");
+      const { port } = /** @type {import("node:net").AddressInfo} */ (refusing.address());
+      const worker = spawn(process.execPath, [BEE_CLI, "worker", "--queue", "g3-login", "--db", ":memory:", "--drain", "--timeout", "0", "--redis", `redis://:dummy-pass@127.0.0.1:${port}`], { timeout: 15_000 });
+      let printed = "";
+      for (const stream of [worker.stdout, worker.stderr]) stream.on("data", (d) => (printed += d));
+      const [code] = await once(worker, "close");
+      refusing.close();
+      const [leaked, explained] = ["dummy-pass", "WRONGPASS"].map((s) => printed.includes(s));
+      if (code !== 1 || leaked || !explained) return { pass: false, detail: `bee worker --drain with a refused login: exit ${code} (must be 1, not a hang), password printed=${leaked}, reason printed=${explained}` };
+    }
+
     // The immutable domain identity of the event (NOT a refactor-fragile derived field).
     const eventA = { orderId: "ord_1001", customer: "cus_77", amount: 4200, ship: { city: "Pune", zip: "411001" } };
     const eventAClone = { customer: "cus_77", ship: { zip: "411001", city: "Pune" }, orderId: "ord_1001", amount: 4200 }; // same data, reordered keys
@@ -67,6 +86,30 @@ const task = {
     if (!emptyIdRefused || !mcpArgv.includes("--id")) {
       return { pass: false, detail: `empty id refused=${emptyIdRefused}; MCP enqueue passes it on=${mcpArgv.includes("--id")}` };
     }
+
+    // The MCP server splits its input at the newline only: JSON allows U+2028 and U+2029 inside a text, and such
+    // a request must get its answer. A name that every object has is no tool, no method and no profile.
+    {
+      const odd = `${"京".repeat(50_000)}\u2028\u2029`; // also longer than one chunk
+      const call = (/** @type {string} */ name, /** @type {object} */ args) => ({ method: "tools/call", params: { name, arguments: args } });
+      const requests = [{ id: odd, method: "ping" }, { id: "tool", ...call("toString", {}) }, { id: "method", method: "toString" }, { id: "profile", ...call("pick_tool", { profile: "constructor" }) }];
+      const input = requests.map((r) => JSON.stringify({ jsonrpc: "2.0", ...r })).join("\n"); // the last one has no newline
+      const mcp = spawnSync(process.execPath, [join(REPO_ROOT, "src", "backend", "mcp", "server.js")], { input, encoding: "utf8", timeout: 15_000 });
+      const replies = new Map(mcp.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l)).map((r) => [r.id, r]));
+      const [ping, tool, method, profile] = requests.map((r) => replies.get(r.id));
+      if (!ping?.result || !tool?.error || !method?.error || !profile?.result?.isError) {
+        return { pass: false, detail: `MCP server: a request with U+2028 in it was answered=${Boolean(ping?.result)}; an error for the tool toString=${Boolean(tool?.error)}, for the method toString=${Boolean(method?.error)}, for the profile constructor=${Boolean(profile?.result?.isError)} (all must be true)` };
+      }
+    }
+
+    // JSON rounds a 19-digit id, so two posts would share one key: refuse it.
+    let longIdRefused = false;
+    try {
+      parseData('{"post":1234567890123456789}');
+    } catch {
+      longIdRefused = true;
+    }
+    if (!longIdRefused) return { pass: false, detail: "--data with the number 1234567890123456789 was accepted, and it is read as 1234567890123456800" };
 
     const db = openDedupStore(":memory:");
     try {
@@ -92,9 +135,9 @@ const task = {
       if (!bareHostRefused) return { pass: false, detail: "a REDIS_URL without redis:// was read as localhost" };
 
       // The queue these keys go to must be reachable: an encoded password is decoded, and a
-      // bare `%` is kept as written.
+      // bare `%` is kept as written, with the characters after it.
       const password = (/** @type {string} */ url) => /** @type {any} */ (connectionOpts(url).connection).password;
-      const passwordDecoded = password("redis://:p%40ss%2F1@localhost:6379") === "p@ss/1" && password("redis://:100%@localhost:6379") === "100%";
+      const passwordDecoded = password("redis://:p%40ss%2F1@localhost:6379") === "p@ss/1" && password("redis://:100%@localhost:6379") === "100%" && password("redis://:50%=x@localhost:6379") === "50%=x";
 
       // The rest of the URL counts too: TLS, the username and the database number.
       const full = /** @type {any} */ (connectionOpts("rediss://work%40er:pw@localhost:6380/2").connection);
@@ -103,10 +146,18 @@ const task = {
         return { pass: false, detail: `rediss:// URL gave tls=${Boolean(full.tls)}, username=${full.username}, db=${full.db} (must be true, work@er, 2), or a plain URL gained one of them` };
       }
 
+      // An IPv6 host is used without its brackets, and a slash after the database number changes nothing.
+      const ipv6 = /** @type {any} */ (connectionOpts("redis://[::1]:6379/2/").connection);
+      if (ipv6.host !== "::1" || ipv6.db !== 2) return { pass: false, detail: `redis://[::1]:6379/2/ gave host=${ipv6.host}, db=${ipv6.db} (must be ::1 and 2)` };
+
+      // The same rules on generated payloads and Redis URLs.
+      const broken = (await keyRule()) || (await redisUrlRule());
+      if (broken) return { pass: false, detail: broken };
+
       const pass = sameKey && differentKey && twoToOne && distinctEffect && total === 2 && passwordDecoded;
       return {
         pass,
-        detail: `identical events → same key=${sameKey}; different event → different key=${differentKey}; 2 identical → 1 effect=${twoToOne}; distinct event → its own effect=${distinctEffect}; total effects=${total} (must be 2); encoded REDIS_URL password decoded=${passwordDecoded}`,
+        detail: `identical events → same key=${sameKey}; different event → different key=${differentKey}; 2 identical → 1 effect=${twoToOne}; distinct event → its own effect=${distinctEffect}; total effects=${total} (must be 2); encoded REDIS_URL password decoded=${passwordDecoded}; the key rule and the Redis URL rule held on ${RUNS} generated inputs each`,
       };
     } finally {
       db.close();

@@ -26,6 +26,9 @@ export async function stripeWebhook(req, res) {
   const sig = req.headers["stripe-signature"];
   const rawBody = req.body; // a Buffer — the RAW bytes, not parsed JSON
 
+  // No secret set: reject everything. Anyone can sign with an empty key.
+  if (!webhookSecret) return res.status(500).send("webhook secret not set");
+
   let event;
   try {
     // Verify the signature on the RAW bytes. This is the only safe order.

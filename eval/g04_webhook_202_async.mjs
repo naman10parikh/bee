@@ -10,7 +10,8 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { REPO_ROOT, scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
+import { REPO_ROOT, scaffoldAndAudit, auditDir, receiveWebhook, signWebhook, BROKEN_FIXTURE } from "./_lib.mjs";
+import { RUNS, webhookRule } from "./generated_inputs.mjs";
 
 /** @type {import("./runner.mjs").GoldenTask} */
 const task = {
@@ -84,10 +85,22 @@ const task = {
       }
     }
 
+    // The generated stripe handler with NO secret set must refuse a signature made with an empty key,
+    // and the shopify handler must refuse a body that is not raw bytes, not throw.
+    const forged = await receiveWebhook("stripe", "", "{}", signWebhook("stripe", "", "{}"));
+    const notRaw = await receiveWebhook("shopify", "eval-only", {}, "any");
+    if (forged.answer !== "500" || notRaw.answer !== "400") {
+      return { pass: false, detail: `stripe handler with no secret answered ${forged.answer} to a forged signature (must be 500); shopify handler answered ${notRaw.answer} to a body that is not raw bytes (must be 400)` };
+    }
+
+    // The same rule on generated requests.
+    const fault = await webhookRule();
+    if (fault) return { pass: false, detail: fault };
+
     const pass = returns202 && verifiesRawBytes && genPx7 === 0 && brokenPx7;
     return {
       pass,
-      detail: `generated handler returns 202=${returns202}, verifies on raw bytes=${verifiesRawBytes}, P-X7 on generated=${genPx7} (must be 0); broken inline handler flagged P-X7=${brokenPx7}`,
+      detail: `generated handler returns 202=${returns202}, verifies on raw bytes=${verifiesRawBytes}, P-X7 on generated=${genPx7} (must be 0); broken inline handler flagged P-X7=${brokenPx7}; the webhook rule held on ${RUNS} generated requests`,
     };
   },
 };

@@ -39,6 +39,7 @@ const REPO_ROOT = join(__dirname, "..");
 const BEE_CLI = join(REPO_ROOT, "bin", "bee.js");
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
+const SHOWN_REDIS_URL = REDIS_URL.replace(/\/\/.*@/, "//***@"); // the report must never print the password
 const K_TRIALS = Number.parseInt(process.env.ACCEPTANCE_K || "3", 10); // pass^k, k≥3
 
 /** A unique queue name per trial so trials never collide on the same Redis. */
@@ -343,9 +344,9 @@ async function main() {
 
   const allPass = results.every((r) => r.pass);
   if (json) {
-    process.stdout.write(JSON.stringify({ acceptance: allPass ? "pass" : "fail", k: K_TRIALS, redis: REDIS_URL, gates: results }) + "\n");
+    process.stdout.write(JSON.stringify({ acceptance: allPass ? "pass" : "fail", k: K_TRIALS, redis: SHOWN_REDIS_URL, gates: results }) + "\n");
   } else {
-    process.stdout.write(`\nbee acceptance test — THE ONE INVARIANT (pass^${K_TRIALS}, Redis ${REDIS_URL})\n\n`);
+    process.stdout.write(`\nbee acceptance test — THE ONE INVARIANT (pass^${K_TRIALS}, Redis ${SHOWN_REDIS_URL})\n\n`);
     for (const r of results) process.stdout.write(`  ${r.pass ? "PASS" : "FAIL"}  ${r.name}\n        ${r.detail}\n`);
     process.stdout.write(`\n${allPass ? "ACCEPTANCE PASS — all gates green" : "ACCEPTANCE FAIL — see gates above"}\n`);
   }

@@ -21,7 +21,6 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BEE_CLI = join(__dirname, "..", "..", "..", "bin", "bee.js");
@@ -100,14 +99,16 @@ async function handleToolCall(id, params) {
   const res = await runBee(argv);
   // Exit 2 with parsed JSON means "findings" (bee audit, bee check), not a failed call.
   if (!res.ok && !(res.code === 2 && res.data !== undefined)) {
-    // Surface the CLI's exit code + stderr as a tool error (isError content block).
+    // Surface the CLI's exit code + stderr as a tool error (isError content block). The
+    // arguments can hold a Redis URL with a password: hide it, as `bee enqueue` does.
+    const shown = argv.map((a) => a.replace(/\/\/.*@/, "//***@")).join(" ");
     return {
       jsonrpc: "2.0",
       id,
       result: {
         isError: true,
         content: [
-          { type: "text", text: `bee ${argv.join(" ")} exited ${res.code}\n${res.stderr || res.raw}` },
+          { type: "text", text: `bee ${shown} exited ${res.code}\n${res.stderr || res.raw}` },
         ],
       },
     };
@@ -187,8 +188,8 @@ if (process.argv.includes("--version")) {
 }
 
 // ── stdio loop: one JSON-RPC object per line ────────────────────────────────
-const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on("line", (line) => {
+/** @param {string} line */
+function handleLine(line) {
   const trimmed = line.trim();
   if (!trimmed) return;
   /** @type {{ id?: string|number|null, method?: string, params?: any }} */
@@ -204,7 +205,19 @@ rl.on("line", (line) => {
     process.stderr.write(`[bee-mcp] dispatch error: ${e?.stack || e}\n`);
     if (req && req.id != null) send(rpcError(req.id, -32603, String(e?.message || e)));
   });
+}
+
+// Split at the newline only. node:readline also ends a line at U+2028 and U+2029, which JSON allows
+// inside a text: it cut such a request in two, and the caller never got its answer.
+let rest = ""; // the start of a line that has not ended yet
+process.stdin.setEncoding("utf8"); // joins a character that is cut between two chunks
+process.stdin.on("data", (/** @type {string} */ chunk) => {
+  const lines = chunk.split("\n");
+  lines[0] = rest + lines[0];
+  rest = lines.pop() ?? "";
+  for (const line of lines) handleLine(line);
 });
+process.stdin.on("end", () => handleLine(rest)); // the last request may come without a newline
 
 // A bare `--list` flag prints the tool names + exits (a tokenless smoke check that
 // does NOT require driving the stdio protocol — handy for CI / the plugin manifest).

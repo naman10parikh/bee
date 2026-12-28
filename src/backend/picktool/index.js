@@ -97,7 +97,8 @@ const DEFAULT_PROFILE = "serverless";
  */
 export function pickTool(profile) {
   const key = (profile || DEFAULT_PROFILE).toLowerCase();
-  const rec = PROFILES[key];
+  // Only its own names: every object also has a "constructor", which is no profile.
+  const rec = Object.hasOwn(PROFILES, key) ? PROFILES[key] : undefined;
   if (!rec) {
     throw new Error(
       `unknown --profile "${profile}" (expected: ${Object.keys(PROFILES).join("|")})`,

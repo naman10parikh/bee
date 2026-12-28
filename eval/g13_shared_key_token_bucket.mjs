@@ -10,6 +10,7 @@
 // self-grading: the gate is the sim outcome + the honesty advertisement.
 
 import { runBee } from "./_lib.mjs";
+import { bucketRule } from "./generated_inputs.mjs";
 
 /** @type {import("./runner.mjs").GoldenTask} */
 const task = {
@@ -29,8 +30,16 @@ const task = {
       const { spawnSync } = await import("node:child_process");
       const { BEE_CLI } = await import("./_lib.mjs");
       const down = spawnSync(process.execPath, [BEE_CLI, "token-bucket", "--key", "g13-down", "--limit", "60", "--redis", "--redis-url", "redis://127.0.0.1:1", "--json"], { encoding: "utf8", timeout: 15_000 });
+      // A password with a bare "%" must reach Redis, as in `bee enqueue`; so must a URL given to --redis itself.
+      for (const how of [["--redis", "--redis-url"], ["--redis"]]) {
+        const odd = spawnSync(process.execPath, [BEE_CLI, "token-bucket", "--key", "g13-down", "--limit", "60", ...how, "redis://:50%=x@127.0.0.1:1"], { encoding: "utf8", timeout: 15_000 });
+        if (odd.status !== 1 || /malformed|50%=x/.test(odd.stderr)) return { pass: false, detail: `token-bucket ${how.join(" ")} with a bare % in the password: exit ${odd.status}, ${odd.stderr.split("\n")[0]}` };
+      }
       if (down.status !== 1) return { pass: false, detail: `token-bucket --redis with Redis down: exit ${down.status} (must be 1, not a hang)` };
     }
+
+    const overLimit = await bucketRule();
+    if (overLimit) return { pass: false, detail: overLimit };
 
     const withinLimit = o.withinLimit === true;
     const aggregateCapped = typeof o.accepted === "number" && typeof o.capacity === "number" && o.accepted <= o.capacity;

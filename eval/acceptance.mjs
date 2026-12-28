@@ -17,6 +17,7 @@
 //   G4 DLQ path: after retries exhaust, the poison job lands in the redrive-able DLQ
 //   G5 at-least-once honesty: the generated layer's docs/logs carry ZERO bare
 //      "exactly-once" (O-1) — `bee audit` finds none on bee's own output
+//   G6 the shared token bucket never grants more than its limit in any 60 seconds
 // CHAOS (CI-blocking — THE ONE INVARIANT under stress):
 //   C1 kill-mid-run: SIGKILL a worker mid-flight → re-attempt → effect still =1  [pass^k]
 //   C2 concurrent-duplicate: two workers race the same key → exactly one effect   [pass^k]
@@ -30,7 +31,8 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { enqueue, startWorker } from "../src/backend/queue.js";
+import { connectionOpts, enqueue, startWorker } from "../src/backend/queue.js";
+import { takeRedis } from "../src/backend/tokenbucket/index.js";
 import { expDelay, fullJitter } from "../src/backend/backoff.js";
 import { audit } from "../src/backend/audit/index.js";
 
@@ -231,6 +233,32 @@ async function gateAtLeastOnceHonesty() {
 }
 
 /**
+ * G6 — the shared bucket: many callers at once get exactly the limit, and a token comes back one minute
+ * after it was taken, not sooner.
+ * @returns {Promise<{ pass: boolean, detail: string }>}
+ */
+async function gateSharedBucket() {
+  const key = uniqueQueue("bucket");
+  const take = async () => (await takeRedis({ key, limitPerMin: 5, redisUrl: REDIS_URL })).granted;
+  const granted = (await Promise.all(Array.from({ length: 12 }, take))).filter(Boolean).length;
+  const { Redis } = await import("ioredis");
+  const redis = new Redis(connectionOpts(REDIS_URL, { oneShot: true }).connection);
+  try {
+    // Move two of the five back in time: one to 61 seconds ago, one to 50.
+    const [old, recent] = await redis.zrange(`tb:${key}:taken`, 0, 1);
+    await redis.zadd(`tb:${key}:taken`, Date.now() - 61_000, old, Date.now() - 50_000, recent);
+    const later = [await take(), await take()];
+    return {
+      pass: granted === 5 && later[0] && !later[1],
+      detail: `12 calls at once at a limit of 5 → ${granted} granted (must be 5); with one token taken over a minute ago, the next two calls got ${later.join(",")} (must be true,false)`,
+    };
+  } finally {
+    await redis.del(`tb:${key}:taken`);
+    redis.disconnect();
+  }
+}
+
+/**
  * C1 — chaos kill-mid-run: enqueue one job, spawn a real `bee worker` child, SIGKILL
  * it mid-flight, then drain a fresh worker. THE ONE INVARIANT: the effect ran exactly
  * once total (at-least-once redelivery did NOT double it — the DB unique constraint
@@ -339,6 +367,7 @@ async function main() {
   await gate("G3 retry + jittered backoff (not bare-exp)", gateJitteredBackoff);
   await gate("G4 DLQ path (poison → redrive-able DLQ)", gateDlqPath);
   await gate("G5 at-least-once honesty (0 bare exactly-once)", gateAtLeastOnceHonesty);
+  await gate("G6 shared token bucket (never past the limit in 60 s)", gateSharedBucket);
   await gate("C1 chaos kill-mid-run (effect=1, pass^k)", chaosKillMidRun);
   await gate("C2 chaos concurrent-duplicate (effect=1, pass^k)", chaosConcurrentDuplicate);
 

@@ -27,9 +27,17 @@ if [ ! -f web/queue-result.json ]; then
   REDIS_HOSTPORT="${REDIS_URL#*://}"
   REDIS_HOSTPORT="${REDIS_HOSTPORT##*@}" # drop user:password, it must never be printed
   REDIS_HOSTPORT="${REDIS_HOSTPORT%%/*}" # drop the /db suffix
-  REDIS_HOST="${REDIS_HOSTPORT%%:*}"
-  REDIS_PORT="${REDIS_HOSTPORT##*:}"
-  [ "$REDIS_PORT" = "$REDIS_HOSTPORT" ] && REDIS_PORT=6379
+  if [[ "$REDIS_HOSTPORT" == \[* ]]; then # an IPv6 host stands in brackets and has colons of its own
+    REDIS_HOST="${REDIS_HOSTPORT#[}"
+    REDIS_HOST="${REDIS_HOST%%]*}"
+    REDIS_PORT="${REDIS_HOSTPORT##*]}"
+    REDIS_PORT="${REDIS_PORT#:}"
+  else
+    REDIS_HOST="${REDIS_HOSTPORT%%:*}"
+    REDIS_PORT="${REDIS_HOSTPORT#"$REDIS_HOST"}"
+    REDIS_PORT="${REDIS_PORT#:}"
+  fi
+  REDIS_PORT="${REDIS_PORT:-6379}"
   if command -v redis-cli >/dev/null 2>&1 && redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" ping >/dev/null 2>&1; then
     echo "warming queue/DLQ cache in the background against $REDIS_HOST:$REDIS_PORT (web/queue-result.json)…" >&2
     ( REDIS_URL="$REDIS_URL" node src/backend/dispatch/route.js --json > web/queue-result.json 2>/dev/null || rm -f web/queue-result.json ) &

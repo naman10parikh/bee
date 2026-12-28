@@ -39,12 +39,11 @@ const task = {
       copyFileSync(serveScript, join(root, "scripts", "serve.sh"));
       writeFileSync(join(root, "eval", "eval-result.json"), "{}");
       writeFileSync(join(root, "web", "server.mjs"), "");
-      const served = spawnSync("bash", [join(root, "scripts", "serve.sh")], {
-        env: { ...process.env, REDIS_URL: "redis://:dummy-pass@127.0.0.1:1" },
-        encoding: "utf8",
-        timeout: 15_000,
-      });
+      const serve = (/** @type {string} */ url) => spawnSync("bash", [join(root, "scripts", "serve.sh")], { env: { ...process.env, REDIS_URL: url }, encoding: "utf8", timeout: 15_000 });
+      const served = serve("redis://:dummy-pass@127.0.0.1:1");
+      const [ipv6, ipv6Port] = [serve("redis://[2001:db8::7]").stderr, serve("redis://:dummy-pass@[::1]:1/2").stderr];
       rmSync(root, { recursive: true, force: true });
+      if (!ipv6.includes("at 2001:db8::7:6379 ") || !ipv6Port.includes("at ::1:1 ")) return { pass: false, detail: `serve.sh must read an IPv6 Redis address whole, and it printed: ${ipv6}${ipv6Port}` };
       if (served.stderr.includes("dummy-pass") || !served.stderr.includes("127.0.0.1:1")) return { pass: false, detail: "serve.sh must print the Redis host and never the REDIS_URL password" };
     }
 
@@ -92,15 +91,20 @@ const task = {
     {
       const odd = `${"京".repeat(50_000)}\u2028\u2029`; // also longer than one chunk
       const call = (/** @type {string} */ name, /** @type {object} */ args) => ({ method: "tools/call", params: { name, arguments: args } });
-      const requests = [{ id: odd, method: "ping" }, { id: "tool", ...call("toString", {}) }, { id: "method", method: "toString" }, { id: "profile", ...call("pick_tool", { profile: "constructor" }) }];
-      const input = requests.map((r) => JSON.stringify({ jsonrpc: "2.0", ...r })).join("\n"); // the last one has no newline
+      const requests = [{ id: odd, method: "ping" }, { id: "tool", ...call("toString", {}) }, { id: "method", method: "toString" }, { id: "profile", ...call("pick_tool", { profile: "constructor" }) }, { id: "digits", ...call("enqueue", { queue: "q", data: { n: "LONG" }, redis: "redis://127.0.0.1:1" }) }];
+      const input = requests.map((r) => JSON.stringify({ jsonrpc: "2.0", ...r })).join("\n").replace('"LONG"', "0.12345678901234567"); // the last one has no newline
       const mcp = spawnSync(process.execPath, [join(REPO_ROOT, "src", "backend", "mcp", "server.js")], { input, encoding: "utf8", timeout: 15_000 });
       const replies = new Map(mcp.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l)).map((r) => [r.id, r]));
-      const [ping, tool, method, profile] = requests.map((r) => replies.get(r.id));
+      const [ping, tool, method, profile, long] = requests.map((r) => replies.get(r.id));
+      if (!/too many digits/.test(long?.error?.message ?? "")) return { pass: false, detail: `MCP enqueue took a number that JSON rounds: ${JSON.stringify(long)}` };
       if (!ping?.result || !tool?.error || !method?.error || !profile?.result?.isError) {
         return { pass: false, detail: `MCP server: a request with U+2028 in it was answered=${Boolean(ping?.result)}; an error for the tool toString=${Boolean(tool?.error)}, for the method toString=${Boolean(method?.error)}, for the profile constructor=${Boolean(profile?.result?.isError)} (all must be true)` };
       }
     }
+
+    // Nor is it a command: exit 127, like any other unknown one.
+    const noCommand = spawnSync(process.execPath, [BEE_CLI, "toString"], { encoding: "utf8", timeout: 15_000 });
+    if (noCommand.status !== 127) return { pass: false, detail: `bee toString: exit ${noCommand.status} (must be 127)` };
 
     // JSON rounds a 19-digit id, so two posts would share one key: refuse it.
     let longIdRefused = false;

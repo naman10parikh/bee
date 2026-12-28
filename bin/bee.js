@@ -107,7 +107,8 @@ async function main() {
       return;
     }
 
-    const loader = COMMANDS[command];
+    // Only its own names: every object also has a "toString", which is no command.
+    const loader = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
     if (!loader) {
       outcome = "error";
       fail(`unknown command: ${command}\nRun \`bee --help\` for the command list.`, 127);

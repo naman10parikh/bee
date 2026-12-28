@@ -22,10 +22,8 @@ const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
 
 function redisHostPort(url) {
-  const hp = url.replace(/^redis:\/\//, "");
-  const host = hp.split(":")[0] || "localhost";
-  const port = hp.includes(":") ? hp.split(":")[1] : "6379";
-  return { host, port };
+  const u = new URL(url);
+  return { host: u.hostname.replace(/^\[|\]$/g, "") || "localhost", port: u.port || "6379" };
 }
 
 async function redisReachable() {

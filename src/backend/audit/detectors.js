@@ -88,13 +88,17 @@ function product(expr) {
   return expr.split("*").reduce((n, factor) => n * Number(factor), 1);
 }
 
+// A queue library whose version is anything but one exact version: a range, a part of a version, a tag or nothing.
+// `"inngest": "npx inngest-cli dev"` is a script with that name, so only text that reads as a version counts.
+const FLOATING_QUEUE_LIB = /"(?:bullmq|@temporalio\/[a-z-]+|inngest|@upstash\/qstash|svix)"\s*:\s*"(?:npm:[^"]*@)?(?![=v]?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?")(?:[\^~<>=v]*\s*\d[^"]*|\*|x|latest|next|beta|canary)?"/i;
+
 /** @type {Detector[]} */
 export const DETECTORS = [
   {
     pitfall: "P-B1",
     severity: "high",
-    message: "Floating `^` on bullmq/queue lib — pin EXACT (BullMQ ships multiple patches/week; minors have regressed). O-17.",
-    test: (c, p) => (/package\.json$/.test(p) ? linesMatching(c, /"(?:bullmq|@temporalio\/[a-z]+|inngest|@upstash\/qstash|svix)"\s*:\s*"[\^~]/) : []),
+    message: "Floating version (`^`, `~`, a range or a tag such as `latest`) on bullmq/queue lib — pin EXACT (BullMQ ships multiple patches/week; minors have regressed). O-17.",
+    test: (c, p) => (/package\.json$/.test(p) ? linesMatching(c, FLOATING_QUEUE_LIB) : []),
   },
   {
     pitfall: "P-I1",
@@ -229,7 +233,7 @@ export const DETECTORS = [
       const out = [];
       const lines = c.split("\n");
       for (let i = 0; i < lines.length; i += 1) {
-        const m = /"bullmq"\s*:\s*"[\^~]?(\d+)\.(\d+)\.(\d+)"/.exec(lines[i]);
+        const m = /"bullmq"\s*:\s*"[\^~=v>\s]*(\d+)\.(\d+)\.(\d+)"/.exec(lines[i]);
         if (m) {
           const [maj, min, pat] = [Number(m[1]), Number(m[2]), Number(m[3])];
           if (maj < 5 || (maj === 5 && (min < 78 || (min === 78 && pat < 1)))) {

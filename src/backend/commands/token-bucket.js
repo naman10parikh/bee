@@ -24,9 +24,11 @@ export default async function run({ flags }) {
   const json = bool(flags, "json");
   const workers = int(flags, "workers", 10);
 
-  if (bool(flags, "redis")) {
+  // `--redis <url>` works in enqueue and worker, so take the URL here too: the simulation is no answer to it.
+  const urlInRedis = flags.redis !== "true" && flags.redis !== "false" && typeof flags.redis === "string";
+  if (bool(flags, "redis") || urlInRedis) {
     // The real cross-process primitive (gated on a live REDIS_URL).
-    const res = await takeRedis({ key: /** @type {string} */ (key), limitPerMin: limit, redisUrl: str(flags, "redis-url") });
+    const res = await takeRedis({ key: /** @type {string} */ (key), limitPerMin: limit, redisUrl: str(flags, "redis-url") ?? (urlInRedis ? str(flags, "redis") : undefined) });
     emit(json, { ...res, frontier: true, status: "plannedCapability" }, (r) =>
       `[redis bucket "${r.key}"] token ${r.granted ? "GRANTED" : "DENIED"} (frontier primitive — not vendor-solved)`,
     );

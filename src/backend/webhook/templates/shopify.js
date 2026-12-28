@@ -37,6 +37,9 @@ export async function shopifyWebhook(req, res) {
   const ok = given.length === expected.length && crypto.timingSafeEqual(expected, given);
   if (!ok) return res.status(401).send("invalid hmac");
 
+  // With no id every event would share one job, and all but the first would be lost.
+  if (!eventId) return res.status(400).send("webhook id needed");
+
   // Dedup on the provider event ID; TTL ≥ Shopify's retry window (≥4h; 24h safe — O-8/P-X5).
   // const fresh = await db.claim(String(eventId), { ttlSeconds: 24 * 3600 });
   // if (!fresh) return res.status(202).send("duplicate");

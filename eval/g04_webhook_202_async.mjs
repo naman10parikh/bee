@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { REPO_ROOT, scaffoldAndAudit, auditDir, receiveWebhook, signWebhook, BROKEN_FIXTURE } from "./_lib.mjs";
-import { RUNS, webhookRule } from "./generated_inputs.mjs";
+import { RUNS, ownJobRule, webhookRule } from "./generated_inputs.mjs";
 
 /** @type {import("./runner.mjs").GoldenTask} */
 const task = {
@@ -94,13 +94,13 @@ const task = {
     }
 
     // The same rule on generated requests.
-    const fault = await webhookRule();
+    const fault = (await webhookRule()) || (await ownJobRule());
     if (fault) return { pass: false, detail: fault };
 
     const pass = returns202 && verifiesRawBytes && genPx7 === 0 && brokenPx7;
     return {
       pass,
-      detail: `generated handler returns 202=${returns202}, verifies on raw bytes=${verifiesRawBytes}, P-X7 on generated=${genPx7} (must be 0); broken inline handler flagged P-X7=${brokenPx7}; the webhook rule held on ${RUNS} generated requests`,
+      detail: `generated handler returns 202=${returns202}, verifies on raw bytes=${verifiesRawBytes}, P-X7 on generated=${genPx7} (must be 0); broken inline handler flagged P-X7=${brokenPx7}; the two webhook rules held on ${RUNS} generated requests each`,
     };
   },
 };

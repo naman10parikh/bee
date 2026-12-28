@@ -79,7 +79,7 @@ seven run without it (`check_versions` calls `npm view` unless it is offline).
   current directory. The same `--id` on two queues applies the first job and counts the second as `deduped`. Put
   the queue name in the key (`charges-order-42`) or pass a separate `--db` for each queue.
 - **Do not use a plain integer or a `:` in `--id`.** BullMQ rejects them as job IDs.
-- **Send a long number in `--data` as a string.** JSON rounds whole numbers past 2^53, so `enqueue` refuses them.
+- **Send a long number in `--data` as a string.** JSON rounds whole numbers past 2^53 and fractions with more than about 15 digits, so `enqueue` refuses them.
 - **`enqueue` and `worker` read the host, port, username, password and database number from `REDIS_URL`.** A
   `rediss://` URL connects with TLS. A username with no password is ignored.
 - **`bee worker --drain` stops after 15 seconds**. If jobs are left, it exits 1 with `drained: false`. Raise it with

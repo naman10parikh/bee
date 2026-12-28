@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UnrecoverableError } from "bullmq";
 import { startWorker } from "../src/backend/queue.js";
-import { REPO_ROOT, runBee, scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
+import { BEE_CLI, REPO_ROOT, runBee, scaffoldAndAudit, auditDir, BROKEN_FIXTURE } from "./_lib.mjs";
 
 const FLOOR = "5.78.1"; // the S-1 stall-loop fix floor
 
@@ -65,6 +65,11 @@ const task = {
         const kept = ["package.json", "README.md"].every((f) => readFileSync(join(dir, f), "utf8") === "mine");
         if (!kept || s.code === 0 || w.code === 0) {
           return { pass: false, detail: `a generator replaced an existing file (kept=${kept}, exit codes ${s.code},${w.code})` };
+        }
+        // A bare --out (an unset shell variable) must be refused, not read as a folder named "true".
+        for (const args of [["scaffold", "--provider", "bullmq", "--out"], ["wire-webhook", "--provider", "stripe", "--out"]]) {
+          const bare = spawnSync(process.execPath, [BEE_CLI, ...args], { cwd: dir, encoding: "utf8", timeout: 15_000 });
+          if (bare.status !== 1 || existsSync(join(dir, "true"))) return { pass: false, detail: `bee ${args.join(" ")} with no folder was not refused (exit ${bare.status})` };
         }
       } finally {
         rmSync(dir, { recursive: true, force: true });

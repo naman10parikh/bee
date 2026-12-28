@@ -14,7 +14,7 @@ export default async function run({ flags }) {
     fail(`unknown --provider "${provider}" (expected: ${supportedWebhookProviders.join("|")})`);
   }
   const out = str(flags, "out");
-  if (!out) fail("`bee wire-webhook` requires --out <dir>");
+  if (!out || flags.out === true) fail("`bee wire-webhook` requires --out <dir>");
 
   const json = bool(flags, "json");
   const result = wireWebhook({ provider: /** @type {any} */ (provider), out: /** @type {string} */ (out) });

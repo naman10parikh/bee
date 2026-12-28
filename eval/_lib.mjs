@@ -3,10 +3,13 @@
 // and resolve repo paths. Keeps each task module focused on its single VERIFY gate.
 
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { shopifyFiles } from "../src/backend/webhook/templates/shopify.js";
+import { stripeFiles } from "../src/backend/webhook/templates/stripe.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = join(__dirname, "..");
@@ -66,4 +69,57 @@ export async function scaffoldAndAudit(provider) {
 export async function auditDir(dir) {
   const a = await runBee(["audit", dir, "--json"]);
   return a.json;
+}
+
+/**
+ * Sign a webhook body the way the provider does. Stripe signs "<time>.<body>".
+ * @param {"stripe"|"shopify"} provider
+ * @param {string} secret
+ * @param {string|Buffer} body
+ * @returns {string} the value of the signature header
+ */
+export function signWebhook(provider, secret, body) {
+  const hmac = crypto.createHmac("sha256", secret);
+  return provider === "stripe" ? `t=1,v1=${hmac.update(`1.${body}`).digest("hex")}` : hmac.update(body).digest("base64");
+}
+
+/**
+ * Give one request to the webhook handler that bee generates, with a stand-in for the queue. The stripe
+ * package is not a dependency here, so a stand-in checks the signature the way Stripe documents it.
+ * @param {"stripe"|"shopify"} provider
+ * @param {string} secret - the provider's webhook secret, "" when the variable is not set
+ * @param {any} body - req.body, as the web server hands it over
+ * @param {string} [signature]
+ * @returns {Promise<{ answer: string, queued: string[] }>} the status it sent, or the crash; and the job ids it queued
+ */
+export async function receiveWebhook(provider, secret, body, signature) {
+  /** @type {string[]} */
+  const queued = [];
+  let answer = "nothing";
+  const Queue = class {
+    /** @param {string} _name @param {unknown} _data @param {{ jobId: string }} opts */
+    async add(_name, _data, opts) {
+      queued.push(opts.jobId);
+    }
+  };
+  const Stripe = class {
+    webhooks = {
+      /** @param {any} raw @param {string} header @param {string} key */
+      constructEvent(raw, header, key) {
+        if (header !== signWebhook("stripe", key, raw)) throw new Error("no matching signature");
+        return JSON.parse(String(raw));
+      },
+    };
+  };
+  const [handlerFile] = provider === "stripe" ? stripeFiles() : shopifyFiles();
+  const source = handlerFile.content.replace(/^import .*$/gm, "").replace("export ", "").replace(/process\.env\.\w+_WEBHOOK_SECRET/, "envSecret");
+  const handler = new Function("crypto", "Queue", "Stripe", "envSecret", `${source}\nreturn ${provider}Webhook;`)(crypto, Queue, Stripe, secret);
+  const headers = { "stripe-signature": signature, "x-shopify-hmac-sha256": signature, "x-shopify-webhook-id": "evt_1" };
+  const res = { status: (/** @type {number} */ code) => ({ send: () => (answer = String(code)) }) };
+  try {
+    await handler({ headers, body }, res);
+  } catch (err) {
+    answer = `a crash (${err instanceof Error ? err.message : String(err)})`;
+  }
+  return { answer, queued };
 }

@@ -81,7 +81,7 @@ export default async function globalSetup() {
       if (existsSync(join(REPO, "web", "queue-result.json"))) await rm(join(REPO, "web", "queue-result.json"));
     }
   } else {
-    console.warn(`[global-setup] no Redis at ${REDIS_URL} — queue view will show its honest degraded note`);
+    console.warn(`[global-setup] no Redis at ${REDIS_URL.replace(/\/\/.*@/, "//***@")} — queue view will show its honest degraded note`);
     if (existsSync(join(REPO, "web", "queue-result.json"))) await rm(join(REPO, "web", "queue-result.json"));
   }
 }

@@ -13,7 +13,7 @@ export default async function run({ flags }) {
     fail(`unknown --provider "${provider}" (expected: ${supportedProviders.join("|")})`);
   }
   const out = str(flags, "out");
-  if (!out) fail("`bee scaffold` requires --out <dir>");
+  if (!out || flags.out === true) fail("`bee scaffold` requires --out <dir>");
 
   const json = bool(flags, "json");
   const result = scaffold({ provider: /** @type {any} */ (provider), out: /** @type {string} */ (out) });

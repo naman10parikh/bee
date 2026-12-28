@@ -6,6 +6,21 @@ import { str, bool } from "../cli/args.js";
 import { emit, fail } from "../cli/output.js";
 
 /**
+ * Read the `--data` JSON. A JSON number keeps whole numbers only up to 2^53: a 19-digit post id comes
+ * out rounded, so the job would carry another id and two ids would share one key. Refuse such a number.
+ * @param {string} raw
+ * @returns {unknown}
+ */
+export function parseData(raw) {
+  return JSON.parse(raw, (_, v) => {
+    if (typeof v === "number" && !Number.isSafeInteger(Math.trunc(v))) {
+      throw new RangeError(`--data holds a number too large to keep exactly (read as ${v}); send it as a string`);
+    }
+    return v;
+  });
+}
+
+/**
  * @param {{ positionals: string[], flags: Record<string, string|boolean> }} ctx
  */
 export default async function run({ flags }) {
@@ -18,9 +33,9 @@ export default async function run({ flags }) {
   /** @type {unknown} */
   let data;
   try {
-    data = JSON.parse(rawData);
-  } catch {
-    return fail(`--data must be valid JSON (got: ${rawData})`);
+    data = parseData(rawData);
+  } catch (err) {
+    return fail(err instanceof RangeError ? err.message : `--data must be valid JSON (got: ${rawData})`);
   }
 
   // A bare `--id` (e.g. an unset shell variable) parses as `true`. Used as a key it

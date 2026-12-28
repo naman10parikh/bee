@@ -40,6 +40,10 @@ const task = {
     const badLimit = await runBee(["token-bucket", "--key", "g13-shared", "--limit", "1,000", "--json"]);
     const badLimitRefused = badLimit.code === 1 && badLimit.json === undefined;
 
+    // A bare --key (an unset shell variable) is refused, not read as one shared bucket named "true".
+    const bareKey = await runBee(["token-bucket", "--key", "--limit", "60", "--json"]);
+    if (bareKey.code !== 1) return { pass: false, detail: `token-bucket with a bare --key was not refused (exit ${bareKey.code})` };
+
     // Honesty: advertised as a frontier primitive, NEVER "solved".
     const blob = JSON.stringify(o).toLowerCase();
     const advertisedFrontier = o.frontier === true || /plannedcapability|frontier/.test(blob);

@@ -156,6 +156,17 @@ async function cachedJson(file, note) {
   }
 }
 
+// May this request be answered? Its Host must name this computer: a website can point its own name at
+// 127.0.0.1, and would then read everything. And /api, like every request that is not a plain read,
+// answers only the cockpit's own page: a browser says in Origin and Sec-Fetch-Site who asks. Tools
+// such as curl send neither, and still work.
+function isOwnRequest(req, path) {
+  const { host = "", origin, "sec-fetch-site": site } = req.headers;
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host)) return false;
+  if (["GET", "HEAD"].includes(req.method) && !path.startsWith("/api")) return true;
+  return [undefined, `http://${host}`].includes(origin) && [undefined, "same-origin", "none"].includes(site);
+}
+
 // A throw while handling one request (a path like `//` that is no URL, a NUL byte in a query) answers
 // 500 for that request. Unhandled, it would end the whole process.
 const server = createServer((req, res) => {
@@ -169,6 +180,11 @@ const server = createServer((req, res) => {
 async function handle(req, res) {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = url.pathname;
+
+  if (!isOwnRequest(req, path)) {
+    sendJson(res, 403, { ok: false, error: "only the cockpit's own page on this computer may ask" });
+    return;
+  }
 
   // Read-only API surface only. No POST/PATCH/PUT routes exist (Q5 — read-mostly cockpit).
   if (req.method !== "GET") {

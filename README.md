@@ -95,7 +95,7 @@ Codex, Cursor, OpenCode, GitHub Copilot and other agents read [AGENTS.md](AGENTS
 ## Quick start
 
 You need Node.js 22 or later, pnpm, and Redis for the queue commands (`redis-server`, or
-`docker run -p 6379:6379 redis:7`).
+`docker run -p 127.0.0.1:6379:6379 redis:7`).
 
 ```bash
 git clone https://github.com/naman10parikh/bee && cd bee

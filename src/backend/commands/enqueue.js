@@ -29,7 +29,15 @@ export function parseData(raw) {
 /**
  * @param {{ positionals: string[], flags: Record<string, string|boolean> }} ctx
  */
-export default async function run({ flags }) {
+export default async function run({ positionals, flags }) {
+  // An option it does not have (`--payload`, `--job-id`, `-id`) must not be dropped: the job would carry `{}`, or take
+  // the key of its payload, and an unrelated job would count as its duplicate. So must the rest of `--id order 7`.
+  const options = ["queue", "data", "id", "redis", "json"];
+  const other = [...Object.keys(flags).filter((f) => !options.includes(f)).map((f) => `--${f}`), ...positionals];
+  if (other.length > 0) {
+    fail(`not an option of bee enqueue: ${other.join(" ").replace(/\/\/[\s\S]*@/, "//***@")} (it takes --${options.join(", --")}; quote a value with spaces)`);
+  }
+
   const queue = str(flags, "queue");
   if (!queue || flags.queue === true) fail("`bee enqueue` requires --queue <name>");
 
@@ -63,7 +71,7 @@ export default async function run({ flags }) {
     const code = /** @type {{ code?: string }} */ (err)?.code ?? "";
     const msg = (err instanceof Error ? err.message : String(err)) || code || "connection error";
     // The URL can hold a password, and stderr ends up in CI logs and MCP replies: hide it.
-    const redis = (str(flags, "redis") || process.env.REDIS_URL || "redis://localhost:6379").replace(/\/\/.*@/, "//***@");
+    const redis = (str(flags, "redis") || process.env.REDIS_URL || "redis://localhost:6379").replace(/\/\/[\s\S]*@/, "//***@");
     return fail(
       /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|getaddrinfo|connect/i.test(`${code} ${msg}`)
         ? `cannot reach Redis at ${redis} — is it running? (set REDIS_URL or --redis) [${code || msg}]`

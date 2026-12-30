@@ -95,13 +95,20 @@ async function handleToolCall(id, params) {
   if (!tool) {
     return rpcError(id, -32602, `unknown tool: ${name}`);
   }
+  // The schemas allow no other argument. Dropping one (`payload`, `jobId`) would enqueue an empty job, or one that
+  // shares its key with an unrelated job, and report success.
+  const takes = Object.keys(/** @type {any} */ (tool.inputSchema).properties);
+  const other = Object.keys(args).filter((a) => !takes.includes(a));
+  if (other.length > 0) {
+    return rpcError(id, -32602, `${name} has no argument ${other.join(", ")} (it takes ${takes.join(", ")})`);
+  }
   const argv = tool.argv(args);
   const res = await runBee(argv);
   // Exit 2 with parsed JSON means "findings" (bee audit, bee check), not a failed call.
   if (!res.ok && !(res.code === 2 && res.data !== undefined)) {
     // Surface the CLI's exit code + stderr as a tool error (isError content block). The
     // arguments can hold a Redis URL with a password: hide it, as `bee enqueue` does.
-    const shown = argv.map((a) => a.replace(/\/\/.*@/, "//***@")).join(" ");
+    const shown = argv.map((a) => a.replace(/\/\/[\s\S]*@/, "//***@")).join(" ");
     return {
       jsonrpc: "2.0",
       id,

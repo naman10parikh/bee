@@ -32,7 +32,7 @@ Every command is non-interactive and takes `--json` on data commands. `bee --hel
 | `bee wire-webhook --provider <stripe\|shopify\|svix> [--out <dir>]` | Generate the right inbound webhook→queue path: verify sig on raw bytes → dedup on provider event ID → **return 202** → idempotent async worker. |
 | `bee audit <dir> [--json]` | Run 11 static checks (P-B1, P-B3, P-B4, P-I1, P-X1, P-X2, P-X5, P-X6, P-X7, P-X8, O-1) over a jobs layer; emits findings keyed by ID. Exits 2 on a high-severity finding. Zero findings is not proof of safety: check the other pitfalls in `brain/KNOWN-PITFALLS.md` by hand. |
 | `bee pick-tool [--profile <serverless\|cloudflare\|aws\|http-only\|scale\|complex\|postgres>] [--json]` | The decision oracle: recommends a tool **with the named falls-short** + the reversibility cost (Temporal = one-way door). |
-| `bee check [--json]` | Version-drift oracle: `npm view` vs `brain/TOOL-MATRIX.md` pins; flags the BullMQ stall-loop floor (`<5.78.1`). |
+| `bee check [--json]` | Version-drift oracle: `npm view` vs the pins in `src/backend/check/index.js`, a copy of those in `brain/TOOL-MATRIX.md` that is kept equal by hand; flags the BullMQ stall-loop floor (`<5.78.1`). |
 | `bee token-bucket --key <k> --limit <rpm> [--workers <n>]` | The frontier primitive: a shared Redis token-bucket all workers consult before a rate-limited call. **Frontier — documented as unsolved-in-vendors, never "solved."** |
 | `bee brain <query>` | BM25 search over `brain/` — returns ranked pitfalls/scenarios/opinions. |
 | `bee explain <P-id\|S-id\|O-id>` | Print the pitfall/scenario/opinion by ID with detection + fix + source. |
@@ -58,10 +58,10 @@ seven run without it (`check_versions` calls `npm view` unless it is offline).
   an eval. For a bug fix, first add or extend a golden task in `eval/` that fails, then make it pass. A new task must
   be listed in `TASKS` in `eval/runner.mjs`, or it never runs.
 - **Before you say a change is done:** run `pnpm build && pnpm test`. If it touches the queue, worker, backoff or
-  dedupe code, also run `pnpm acceptance` (needs Redis). If it touches `web/`, also run
-  `pnpm exec playwright test` (first time: `pnpm exec playwright install chromium`). Use a local, throwaway
+  dedupe code, also run `pnpm acceptance` (needs Redis). If it touches `web/` or the `enqueue`, `worker` or
+  `audit` command, also run `pnpm exec playwright test` (first time: `pnpm exec playwright install chromium`). Use a local, throwaway
   Redis for both: they write test queues to `REDIS_URL`, and the Playwright setup deletes its `bull:route-accept*` keys.
-- **G3 tests how the MCP server reads requests. No test covers its tools.** If you change `src/backend/mcp/`, call a tool from the repository root. The
+- **Three of the nine MCP tools have tests.** G3 calls `pick_tool` and `enqueue`, and G12 calls `search_brain`. If you change `src/backend/mcp/`, call a tool from the repository root. The
   reply must hold `structuredContent.findings` and no `isError`:
   `printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"audit_jobs","arguments":{"dir":"eval/fixtures/broken-jobs"}}}' | node src/backend/mcp/server.js`
 - **MCP config:** the root `.mcp.json` starts bee's own server from GitHub, plus context7. `.mcp.dev.json`

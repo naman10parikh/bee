@@ -28,12 +28,12 @@ Every command is non-interactive and takes `--json` on data commands. `bee --hel
 | --- | --- |
 | `bee enqueue --queue <q> --data <json> [--id <key>] [--json]` | Enqueue a job (BullMQ-on-Redis); re-enqueuing the same `--id` is duplicate-safe (`deduped:true`). |
 | `bee worker --queue <q> [--concurrency <n>] [--json]` | Run an idempotent worker with retry + backoff(jitter) + `maxStalledCount` + a dead-letter queue (no redrive command yet); each effect runs once (DB unique constraint). |
-| `bee scaffold [--provider bullmq\|inngest\|qstash\|temporal] [--out <dir>]` | Stand up a law-compliant jobs layer from a reference baseline (deps pinned exact; idempotency + retry-jitter + DLQ baked in). |
-| `bee wire-webhook --provider <stripe\|shopify\|svix> [--out <dir>]` | Generate the right inbound webhook→queue path: verify sig on raw bytes → dedup on provider event ID → **return 202** → idempotent async worker. |
+| `bee scaffold [--provider bullmq\|inngest\|qstash\|temporal] --out <dir>` | Write starter code for a jobs layer (deps pinned exact; BullMQ also gets retry-jitter and a DLQ). No template claims the idempotency key through a DB unique constraint: add that before any side effect. |
+| `bee wire-webhook --provider <stripe\|shopify\|svix> --out <dir>` | Generate the right inbound webhook→queue path: verify sig on raw bytes → dedup on provider event ID → **return 202**. You write the idempotent worker: only `stripe` has a worker file, and its idempotency claim is a comment. Copy its `backoffStrategy`, or BullMQ cannot retry a failed job. |
 | `bee audit <dir> [--json]` | Run 11 static checks (P-B1, P-B3, P-B4, P-I1, P-X1, P-X2, P-X5, P-X6, P-X7, P-X8, O-1) over a jobs layer; emits findings keyed by ID. Exits 2 on a high-severity finding. Zero findings is not proof of safety: check the other pitfalls in `brain/KNOWN-PITFALLS.md` by hand. |
 | `bee pick-tool [--profile <serverless\|cloudflare\|aws\|http-only\|scale\|complex\|postgres>] [--json]` | The decision oracle: recommends a tool **with the named falls-short** + the reversibility cost (Temporal = one-way door). |
-| `bee check [--json]` | Version-drift oracle: `npm view` vs the pins in `src/backend/check/index.js`, a copy of those in `brain/TOOL-MATRIX.md` that is kept equal by hand; flags the BullMQ stall-loop floor (`<5.78.1`). |
-| `bee token-bucket --key <k> --limit <rpm> [--workers <n>]` | The frontier primitive: a shared Redis token-bucket all workers consult before a rate-limited call. **Frontier — documented as unsolved-in-vendors, never "solved."** |
+| `bee check [--json]` | Version-drift oracle: `npm view` vs the pins in `src/backend/check/index.js`, which are kept by hand and can differ from `brain/TOOL-MATRIX.md`; flags the BullMQ stall-loop floor (`<5.78.1`). |
+| `bee token-bucket --key <k> --limit <rpm> [--workers <n>]` | The frontier primitive: a simulation of one token bucket for all workers. Before a rate-limited call, ask the real one with `--redis --json` and read `granted`: a refusal also exits 0. **Frontier — documented as unsolved-in-vendors, never "solved."** |
 | `bee brain <query>` | BM25 search over `brain/` — returns ranked pitfalls/scenarios/opinions. |
 | `bee explain <P-id\|S-id\|O-id>` | Print the pitfall/scenario/opinion by ID with detection + fix + source. |
 | `bee eval [--level 1\|2\|3]` | Run the eval pyramid (golden tasks from `brain/BATTLE-TESTED-SCENARIOS.md`). |
@@ -127,7 +127,7 @@ The six Wave-R artifacts under `brain/` ARE bee's expertise. Query with `bee bra
 - `brain/EXPERTISE-MAP.md` — the 12 JTBD, THE ONE INVARIANT in full, the decision tree, the "where it's WRONG" matrix.
 - `brain/OPINIONS.md` — the house stances O-1…O-28 (the anti-slop layer; disagreeing requires new evidence).
 - `brain/KNOWN-PITFALLS.md` — 30+ version-specific gotchas P-X1…P-Q4 (each with a concrete Detect signal + Avoid).
-- `brain/BATTLE-TESTED-SCENARIOS.md` — 20 scenarios S-1…S-20, each with a built-in binary VERIFY (the eval source).
+- `brain/BATTLE-TESTED-SCENARIOS.md` — 20 scenarios S-1…S-20, each with a Verdict on how to grade it (the evals use 13 of them).
 - `brain/TOOL-MATRIX.md` — default-vs-alts per decision, the pins, the agent-access surface, the secrets manifest.
 - `brain/GAPS-AND-DISPUTES.md` — where the field genuinely splits + the open frontier (G-1 shared-LLM-key token-bucket). "Measure, don't assert."
 
@@ -144,7 +144,7 @@ clause does not bind bee.
   in `skills/` are bee's product. The plugin ships them with two of the sub-agents: `idempotency-auditor` and
   `durable-exec-reviewer`.
 - **Hooks:** `.claude/settings.json` wires them, and `CLAUDE.md` says what each one blocks.
-- Smaller models: remove the claudeMdExcludes line in .claude/settings.json to load .claude/rules/steps/.
+- Smaller models: read the files in `.claude/rules/steps/` before you start. Do not edit `.claude/settings.json` for this: it also wires the guards.
 
 ---
 
